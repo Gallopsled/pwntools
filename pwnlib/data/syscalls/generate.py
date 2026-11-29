@@ -35,6 +35,23 @@ Returns:
 </%docstring>
 '''
 
+SOCKETCALL_DOCSTRING = '''
+<%docstring>{name}({arguments_comma_separated}) -> str
+
+Invokes the socket call {socketcall_name} through the socketcall syscall.
+
+The arguments are pushed onto the stack, and socketcall is invoked with
+{socketcall_number} and a pointer to them.
+
+See 'man 2 {socketcall_name}' and 'man 2 socketcall' for more information.
+
+Arguments:
+{arg_docs}
+Returns:
+    {return_type}
+</%docstring>
+'''
+
 ARGUMENTS = """
 <%page args="{arguments_default_values}"/>
 """
@@ -122,6 +139,44 @@ CALL = r"""
 %endfor
     ${{pwnlib.shellcraft.setregs(register_arguments)}}
     ${{pwnlib.shellcraft.syscall(syscall)}}
+"""
+
+# SYS_socketcall_* are not syscall numbers, but socket call numbers for the
+# socketcall syscall, which takes a pointer to the socket call arguments.
+SOCKETCALL_CALL = r"""
+<%
+    abi = pwnlib.abi.ABI.syscall()
+    stack = abi.stack
+
+    argument_names = {argument_names!r}
+    argument_values = [{arguments_comma_separated!s}]
+
+    syscall_repr = []
+
+    for name, arg in zip(argument_names, argument_values):
+        if arg is not None:
+            syscall_repr.append('%s=%s' % (name, pwnlib.shellcraft.pretty(arg, False)))
+
+    # The socket call arguments are passed in memory, so push them in reverse
+    # order and pass a pointer to the first one.  Nothing is pushed after the
+    # last argument that was given, and a skipped argument before it is zero.
+    socketcall_arguments = list(argument_values)
+    while socketcall_arguments and socketcall_arguments[-1] is None:
+        socketcall_arguments.pop()
+    socketcall_arguments = [0 if arg is None else arg for arg in socketcall_arguments]
+
+    # Determine which socket call number to use for the current architecture.
+    for socketcall in {syscalls!r}:
+        if hasattr(pwnlib.constants, socketcall):
+            break
+    else:
+        raise Exception("Could not locate any syscalls: %r" % {syscalls!r})
+%>
+    /* {name}(${{', '.join(syscall_repr)}}) */
+%for arg in reversed(socketcall_arguments):
+    ${{pwnlib.shellcraft.push(arg)}}
+%endfor
+    ${{pwnlib.shellcraft.syscall('SYS_socketcall', socketcall, stack)}}
 """
 
 
@@ -272,11 +327,20 @@ def generate_one(target):
             'argument_names': argument_names,
         }
 
+        docstring = DOCSTRING
+        call = CALL
+
+        if syscall.startswith('SYS_socketcall_'):
+            docstring = SOCKETCALL_DOCSTRING
+            call = SOCKETCALL_CALL
+            template_variables['socketcall_name'] = name[len('socketcall_'):]
+            template_variables['socketcall_number'] = syscall
+
         lines = [
             HEADER,
-            DOCSTRING.format(**template_variables),
+            docstring.format(**template_variables),
             ARGUMENTS.format(**template_variables),
-            CALL.format(**template_variables)
+            call.format(**template_variables)
         ]
 
         if keyword.iskeyword(name):

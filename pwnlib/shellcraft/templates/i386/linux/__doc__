@@ -1,1 +1,38 @@
 Shellcraft module containing Intel i386 shellcodes for Linux.
+
+On i386, the socket syscalls can also be made through the ``socketcall``
+syscall, which takes a socket call number and a pointer to the arguments
+of the socket call.  The ``socketcall_*`` syscall templates do that, e.g.
+``socketcall_listen`` for ``listen``:
+
+    >>> print(shellcraft.i386.linux.socketcall_listen(3, 5).rstrip())
+        /* socketcall_listen(vararg_0=3, vararg_1=5) */
+        /* push 5 */
+        push 5
+        /* push 3 */
+        push 3
+        /* call socketcall('SYS_socketcall_listen', 'esp') */
+        push SYS_socketcall /* 0x66 */
+        pop eax
+        push SYS_socketcall_listen /* 4 */
+        pop ebx
+        mov ecx, esp
+        int 0x80
+    >>> print(shellcraft.i386.linux.socketcall_connect('edi', 'esi', 16).rstrip())
+        /* socketcall_connect(vararg_0='edi', vararg_1='esi', vararg_2=0x10) */
+        /* push 0x10 */
+        push 0x10
+        push esi
+        push edi
+        /* call socketcall('SYS_socketcall_connect', 'esp') */
+        push SYS_socketcall /* 0x66 */
+        pop eax
+        push SYS_socketcall_connect /* 3 */
+        pop ebx
+        mov ecx, esp
+        int 0x80
+    >>> assembly  = shellcraft.i386.linux.socketcall_socket('AF_INET', 'SOCK_STREAM', 0)
+    >>> assembly += shellcraft.i386.linux.socketcall_listen('eax', 1)
+    >>> assembly += shellcraft.i386.linux.exit('eax')
+    >>> run_assembly(assembly).poll(True)
+    0

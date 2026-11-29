@@ -7,9 +7,12 @@ import pwnlib.shellcraft
 %>
 <%docstring>socketcall_listen(vararg_0, vararg_1, vararg_2, vararg_3, vararg_4, vararg_5) -> str
 
-Invokes the syscall socketcall_listen.
+Invokes the socket call listen through the socketcall syscall.
 
-See 'man 2 socketcall_listen' for more information.
+The arguments are pushed onto the stack, and socketcall is invoked with
+SYS_socketcall_listen and a pointer to them.
+
+See 'man 2 listen' and 'man 2 socketcall' for more information.
 
 Arguments:
     vararg(int): vararg
@@ -20,82 +23,33 @@ Returns:
 <%
     abi = pwnlib.abi.ABI.syscall()
     stack = abi.stack
-    regs = abi.register_arguments[1:]
-    allregs = pwnlib.shellcraft.registers.current()
-
-    can_pushstr = []
-    can_pushstr_array = []
 
     argument_names = ['vararg_0', 'vararg_1', 'vararg_2', 'vararg_3', 'vararg_4', 'vararg_5']
     argument_values = [vararg_0, vararg_1, vararg_2, vararg_3, vararg_4, vararg_5]
 
-    # Load all of the arguments into their destination registers / stack slots.
-    register_arguments = dict()
-    stack_arguments = collections.OrderedDict()
-    string_arguments = dict()
-    dict_arguments = dict()
-    array_arguments = dict()
     syscall_repr = []
 
     for name, arg in zip(argument_names, argument_values):
         if arg is not None:
             syscall_repr.append('%s=%s' % (name, pwnlib.shellcraft.pretty(arg, False)))
 
-        # If the argument itself (input) is a register...
-        if arg in allregs:
-            index = argument_names.index(name)
-            if index < len(regs):
-                target = regs[index]
-                register_arguments[target] = arg
-            elif arg is not None:
-                stack_arguments[name] = arg
+    # The socket call arguments are passed in memory, so push them in reverse
+    # order and pass a pointer to the first one.  Nothing is pushed after the
+    # last argument that was given, and a skipped argument before it is zero.
+    socketcall_arguments = list(argument_values)
+    while socketcall_arguments and socketcall_arguments[-1] is None:
+        socketcall_arguments.pop()
+    socketcall_arguments = [0 if arg is None else arg for arg in socketcall_arguments]
 
-        # The argument is not a register.  It is a string value, and we
-        # are expecting a string value
-        elif name in can_pushstr and isinstance(arg, (bytes, bytearray, str)):
-            if isinstance(arg, str):
-                arg = arg.encode('utf-8')
-            string_arguments[name] = arg
-
-        # The argument is not a register.  It is a dictionary, and we are
-        # expecting K:V paris.
-        elif name in can_pushstr_array and isinstance(arg, dict):
-            array_arguments[name] = ['%s=%s' % (k,v) for (k,v) in arg.items()]
-
-        # The arguent is not a register.  It is a list, and we are expecting
-        # a list of arguments.
-        elif name in can_pushstr_array and isinstance(arg, (list, tuple)):
-            array_arguments[name] = arg
-
-        # The argument is not a register, string, dict, or list.
-        # It could be a constant string ('O_RDONLY') for an integer argument,
-        # an actual integer value, or a constant.
-        else:
-            index = argument_names.index(name)
-            if index < len(regs):
-                target = regs[index]
-                register_arguments[target] = arg
-            elif arg is not None:
-                stack_arguments[name] = arg
-
-    # Some syscalls have different names on various architectures.
-    # Determine which syscall number to use for the current architecture.
-    for syscall in ['SYS_socketcall_listen']:
-        if hasattr(pwnlib.constants, syscall):
+    # Determine which socket call number to use for the current architecture.
+    for socketcall in ['SYS_socketcall_listen']:
+        if hasattr(pwnlib.constants, socketcall):
             break
     else:
         raise Exception("Could not locate any syscalls: %r" % ['SYS_socketcall_listen'])
 %>
     /* socketcall_listen(${', '.join(syscall_repr)}) */
-%for name, arg in string_arguments.items():
-    ${pwnlib.shellcraft.pushstr(arg, append_null=(b'\x00' not in arg))}
-    ${pwnlib.shellcraft.mov(regs[argument_names.index(name)], abi.stack)}
-%endfor
-%for name, arg in array_arguments.items():
-    ${pwnlib.shellcraft.pushstr_array(regs[argument_names.index(name)], arg)}
-%endfor
-%for name, arg in stack_arguments.items():
+%for arg in reversed(socketcall_arguments):
     ${pwnlib.shellcraft.push(arg)}
 %endfor
-    ${pwnlib.shellcraft.setregs(register_arguments)}
-    ${pwnlib.shellcraft.syscall(syscall)}
+    ${pwnlib.shellcraft.syscall('SYS_socketcall', socketcall, stack)}
