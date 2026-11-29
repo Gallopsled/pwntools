@@ -144,6 +144,7 @@ The table below shows which release corresponds to each branch, and what date th
 - [#2727][2727] feat(cli): add 'pwn errno --list' + perror-string lookup
 - [#2807][2807] elf: don't invert the zero-fill range when p_memsz < p_filesz
 - [#2811][2811] Allow aborting ssh.listen_remote() while waiting for a connection
+- [#2819][2819] shellcraft: `i386.linux.socketcall` takes any number of socket call arguments
 
 [2784]: https://github.com/Gallopsled/pwntools/pull/2784
 [2675]: https://github.com/Gallopsled/pwntools/pull/2675
@@ -212,6 +213,7 @@ The table below shows which release corresponds to each branch, and what date th
 [2798]: https://github.com/Gallopsled/pwntools/pull/2798
 [2807]: https://github.com/Gallopsled/pwntools/pull/2807
 [2811]: https://github.com/Gallopsled/pwntools/pull/2811
+[2819]: https://github.com/Gallopsled/pwntools/pull/2819
 
 ## 4.15.1 (`stable`)
 
