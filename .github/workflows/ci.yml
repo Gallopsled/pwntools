@@ -32,6 +32,7 @@ jobs:
     - uses: actions/checkout@v7
       with:
         fetch-depth: 20
+        persist-credentials: false
 
     - name: Git History
       run: |
@@ -256,6 +257,8 @@ jobs:
     continue-on-error: true
     steps:
     - uses: actions/checkout@v7
+      with:
+        persist-credentials: false
 
     - name: Set up Python 3.12
       uses: actions/setup-python@v7
@@ -325,6 +328,8 @@ jobs:
     timeout-minutes: 30
     steps:
     - uses: actions/checkout@v7
+      with:
+        persist-credentials: false
 
     - name: Set up Python 3.12
       uses: actions/setup-python@v7
@@ -361,6 +366,7 @@ jobs:
     - uses: actions/checkout@v7
       with:
         fetch-depth: 20
+        persist-credentials: false
 
     - uses: actions/download-artifact@v8
       with:
