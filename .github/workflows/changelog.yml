@@ -4,6 +4,10 @@ on:
     paths:
     - pwnlib/**
     - pwn/**
+
+permissions:
+  contents: read
+
 env:
   GITHUB_BASE: origin/${{ github.event.pull_request.base.ref }}
 

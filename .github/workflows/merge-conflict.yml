@@ -2,6 +2,10 @@ name: Check for merge markers
 on:
   pull_request:
     types: [synchronize]
+
+permissions:
+  contents: read
+
 env:
   GITHUB_BASE: origin/${{ github.event.pull_request.base.ref }}
 

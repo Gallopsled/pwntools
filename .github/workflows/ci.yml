@@ -1,6 +1,9 @@
 name: Continuous Integration
 on: [push, pull_request]
 
+permissions:
+  contents: read
+
 jobs:
   test:
     strategy:
@@ -377,6 +380,8 @@ jobs:
   staging-merge:
     runs-on: ubuntu-latest
     if: github.repository_owner == 'Gallopsled' && github.event_name == 'push' && startsWith(github.event.ref, 'refs/heads/') && endsWith(github.event.ref, '-staging')
+    permissions:
+      contents: write  # pushes the target branch, then deletes the -staging branch
     needs: test
     steps:
     - uses: actions/checkout@v7
