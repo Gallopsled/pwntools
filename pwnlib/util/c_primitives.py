@@ -231,12 +231,6 @@ def _type(o: Any) -> str:
     return type(o).__name__
 
 
-def _remove_non_verbose_tail(s: TextIOBase, v: bool) -> None:
-    if not v:
-        s.seek(s.tell() - 2)
-        s.truncate()
-
-
 class BaseCType(Enum):
     """
     Basic C types presented in enum. Types from ``ctypes`` is not reliable because on
@@ -375,6 +369,9 @@ class PwnType:
               region of memory later, or ``None`` to allocate a new region of memory
               to place variables. Passing ``str`` or ``bytes`` is equivalent to
               passing the underlying memoryview.
+
+    Raises:
+        ValueError: ``sizeof(view)`` is less than the size of the struct.
     """
 
     _32_size_cache_: int
@@ -403,20 +400,20 @@ class PwnType:
     _view: memoryview
     _len: int
 
-    def __init__(self, view: str | bytes | memoryview | None) -> None:
+    def __init__(self, view: BytesLike | memoryview | None) -> None:
         self._len = PwnType._calc_size(self)
         if view is None:
             self._buf = bytearray(self._len)
             self._view = memoryview(self._buf)
-        elif isinstance(view, str):
-            self._buf = None
+            return
+
+        self._buf = None
+        if isinstance(view, (str, bytes, bytearray)):
             self._view = memoryview(_need_bytes(view))
-        elif isinstance(view, bytes):
-            self._buf = None
-            self._view = memoryview(view)
-        else:
-            self._buf = None
-            self._view = view
+        elif isinstance(view, memoryview):
+            self._view = view.cast('B')
+        if len(view) < self._len:
+            raise ValueError(f'view is smaller than the struct ({self._len})')
 
     def _copy_from(self, value: Any) -> type[Any] | None:
         """
@@ -563,125 +560,46 @@ class PwnType:
         return size_cache
 
     @staticmethod
-    def _print_to_stream(s: TextIOBase, v: bool, indent: int, o: PwnType) -> None:
+    def _print_setup(verbose: bool) -> tuple[int, str, str]:
         """
-        Recursively print composite into an IO stream.
+        Return ``step``, ``separator`` and ``separator_verbose`` with the
+        given verbosity.
+        """
+        if verbose:
+            return 2, '\n', '\n'
+        return 0, ' ', ''
+
+    @staticmethod
+    def _remove_non_verbose_tail(s: TextIOBase, v: bool) -> None:
+        """
+        For iterable elements, you may want to remove trailing separator for
+        simplicity. E.g. when writing [1, 2], you may write '[', '1, ' and
+        '2, ', then removing the trailing ', ' and add ']' back.
+        """
+        if not v:
+            s.seek(s.tell() - 2)
+            s.truncate()
+
+    def _print_to_stream(self, s: TextIOBase, v: bool, indent: int) -> None:
+        """
+        Recursively print composite itself into an IO stream.
 
         Arguments:
             s: The stream to write into.
             v: ``True`` if writing for ``repr``, ``False`` if writing for ``str``.
             indent: The current indentation.
-            o: The composite object to write.
         """
-        separator = '\n' if v else ' '
-        separator_verbose = '\n' if v else ''
-        step = 2 if v else 0
-        if isinstance(o, CCharArray):
-            s.write('<')
-            if not v:
-                s.write(bytes(o._view).hex(' '))
-            elif o._len > 16:
-                s.write(separator_verbose)
-                indent += step
-                for i in range(0, o._int_count, 16):
-                    s.write(' ' * indent)
-                    b = bytes(o._view[i : i + 16])
-                    s.write(b.hex(' ').ljust(49))
-                    s.write('|')
-                    s.writelines(chr(e) if 0x20 <= e < 0x7F else '.' for e in b)
-                    s.write('|')
-                    s.write(separator)
-                indent -= step
-                s.write(' ' * indent)
-            else:
-                b = bytes(o._view)
-                s.write(b.hex(' '))
-                s.write('  |')
-                s.writelines(chr(e) if 0x20 <= e < 0x7F else '.' for e in b)
-                s.write('|')
-            s.write('>,')
-            s.write(separator)
-        elif isinstance(o, CArray):
-            s.write('[')
-            s.write(separator_verbose)
-            indent += step
-            w = len(str(o._int_count))
-            for i in range(o._int_count):
-                s.write(' ' * indent)
-                if v:
-                    s.write(f'[{i:<{w}}] = ')
-                if o._components:
-                    PwnType._print_to_stream(s, v, indent, o._components[i])
-                else:
-                    off = i * o._align_
-                    unpacked = unpack(
-                        bytes(o._view[off : off + o._int_size]),
-                        o._int_size * 8,
-                    )
-                    s.write(f'{unpacked:#x},')
-                    s.write(separator)
-            _remove_non_verbose_tail(s, v)
-            indent -= step
-            s.write(' ' * indent)
-            s.write('],')
-            s.write(separator)
-        elif isinstance(o, CStruct):
-            # use max offset as width
-            w = max(len(hex(off)) for off in o._int_offsets.values()) + 1
-            s.write('{')
-            s.write(separator_verbose)
-            indent += step
-            for field, value in o._components.items():
-                off = o._int_offsets[field]
-                s.write(' ' * indent)
-                if v:
-                    s.write(f'{off:<+#{w}x} {field} = ')
-                if isinstance(value, PwnType):
-                    PwnType._print_to_stream(s, v, indent, value)
-                else:  # isinstance(value[0], int)
-                    unpacked = o._get_int(field)
-                    s.write(f'{unpacked:#x},')
-                    s.write(separator)
-            _remove_non_verbose_tail(s, v)
-            indent -= step
-            s.write(' ' * indent)
-            s.write('},')
-            s.write(separator)
-        elif isinstance(o, CUnion):
-            s.write('{')
-            s.write(separator_verbose)
-            indent += step
-            for field, value in o._components.items():
-                s.write(' ' * indent)
-                if v:
-                    s.write(f'{field} = ')
-                if isinstance(value, PwnType):
-                    PwnType._print_to_stream(s, v, indent, value)
-                else:  # isinstance(value, int)
-                    unpacked = unpack(bytes(o._view[:value]), value * 8)
-                    s.write(f'{unpacked:#x},')
-                    s.write(separator)
-            _remove_non_verbose_tail(s, v)
-            indent -= step
-            s.write(' ' * indent)
-            s.write('},')
-            s.write(separator)
-        elif isinstance(o, CEnum):
-            s.write(repr(o) if v else str(o))
-            s.write(',')
-            s.write(separator)
-        else:
-            raise NotImplementedError(f'{_type(o)} is not a PwnType instance')
+        raise NotImplementedError
 
     def __str__(self) -> str:
         with StringIO() as s:
-            PwnType._print_to_stream(s, False, 0, self)
+            self._print_to_stream(s, False, 0)
             s.truncate(s.tell() - 2)  # strip comma and separator
             return s.getvalue()
 
     def __repr__(self) -> str:
         with StringIO() as s:
-            PwnType._print_to_stream(s, True, 0, self)
+            self._print_to_stream(s, True, 0)
             s.truncate(s.tell() - 2)  # strip comma and separator
             return s.getvalue()
 
@@ -938,7 +856,14 @@ class CArray(PwnType, Generic[ArrayItemT]):
     Optional special align for the array.
     """
     _int_size: int
+    """
+    Size of the internal object (``_type_``).
+    """
     _int_count: int
+    """
+    How many elements does the CArray contains. This may be variable as
+    ``_count_`` may be set to ``0`` to indicate a variable array.
+    """
     _components: list[PwnType] | None
 
     def __init__(self, view: memoryview | None = None) -> None:
@@ -1050,6 +975,32 @@ class CArray(PwnType, Generic[ArrayItemT]):
             return self._int_iterator()
         return iter(self._components)
 
+    def _print_to_stream(self, s: TextIOBase, v: bool, indent: int) -> None:
+        step, separator, separator_verbose = PwnType._print_setup(v)
+        s.write('[')
+        s.write(separator_verbose)
+        indent += step
+        w = len(str(self._int_count))
+        for i in range(self._int_count):
+            s.write(' ' * indent)
+            if v:
+                s.write(f'[{i:<{w}}] = ')
+            if self._components:
+                self._components[i]._print_to_stream(s, v, indent)
+            else:
+                off = i * self._align_
+                unpacked = unpack(
+                    bytes(self._view[off : off + self._int_size]),
+                    self._int_size * 8,
+                )
+                s.write(f'{unpacked:#x},')
+                s.write(separator)
+        PwnType._remove_non_verbose_tail(s, v)
+        indent -= step
+        s.write(' ' * indent)
+        s.write('],')
+        s.write(separator)
+
 
 class CCharArray(CArray[int]):
     """
@@ -1058,6 +1009,33 @@ class CCharArray(CArray[int]):
     """
 
     _type_ = BaseCType.char
+
+    def _print_to_stream(self, s: TextIOBase, v: bool, indent: int) -> None:
+        step, separator, separator_verbose = PwnType._print_setup(v)
+        s.write('<')
+        if not v:
+            s.write(bytes(self._view).hex(' '))
+        elif self._len > 16:
+            s.write(separator_verbose)
+            indent += step
+            for i in range(0, self._int_count, 16):
+                s.write(' ' * indent)
+                b = bytes(self._view[i : i + 16])
+                s.write(b.hex(' ').ljust(49))
+                s.write('|')
+                s.writelines(chr(e) if 0x20 <= e < 0x7F else '.' for e in b)
+                s.write('|')
+                s.write(separator)
+            indent -= step
+            s.write(' ' * indent)
+        else:
+            b = bytes(self._view)
+            s.write(b.hex(' '))
+            s.write('  |')
+            s.writelines(chr(e) if 0x20 <= e < 0x7F else '.' for e in b)
+            s.write('|')
+        s.write('>,')
+        s.write(separator)
 
 
 class CStruct(PwnType):
@@ -1392,6 +1370,30 @@ class CStruct(PwnType):
             raise ValueError(f"'{field_name}' is not exist in '{_type(self)}'")
         return bytes(self._view[: self._int_offsets[field_name]])
 
+    def _print_to_stream(self, s: TextIOBase, v: bool, indent: int) -> None:
+        step, separator, separator_verbose = PwnType._print_setup(v)
+        # use max offset as width
+        w = max(len(hex(off)) for off in self._int_offsets.values()) + 1
+        s.write('{')
+        s.write(separator_verbose)
+        indent += step
+        for field, value in self._components.items():
+            off = self._int_offsets[field]
+            s.write(' ' * indent)
+            if v:
+                s.write(f'{off:<+#{w}x} {field} = ')
+            if isinstance(value, PwnType):
+                value._print_to_stream(s, v, indent)
+            else:  # isinstance(value[0], int)
+                unpacked = self._get_int(field)
+                s.write(f'{unpacked:#x},')
+                s.write(separator)
+        PwnType._remove_non_verbose_tail(s, v)
+        indent -= step
+        s.write(' ' * indent)
+        s.write('},')
+        s.write(separator)
+
 
 class CUnion(PwnType):
     r"""
@@ -1527,6 +1529,27 @@ class CUnion(PwnType):
 
         raise ValueError(f"Can not access struct with '{_type(key)}' subscript")
 
+    def _print_to_stream(self, s: TextIOBase, v: bool, indent: int) -> None:
+        step, separator, separator_verbose = PwnType._print_setup(v)
+        s.write('{')
+        s.write(separator_verbose)
+        indent += step
+        for field, value in self._components.items():
+            s.write(' ' * indent)
+            if v:
+                s.write(f'{field} = ')
+            if isinstance(value, PwnType):
+                value._print_to_stream(s, v, indent)
+            else:  # isinstance(value, int)
+                unpacked = unpack(bytes(self._view[:value]), value * 8)
+                s.write(f'{unpacked:#x},')
+                s.write(separator)
+        PwnType._remove_non_verbose_tail(s, v)
+        indent -= step
+        s.write(' ' * indent)
+        s.write('},')
+        s.write(separator)
+
 
 class CEnum(PwnType):
     r"""
@@ -1619,6 +1642,12 @@ class CEnum(PwnType):
         except ValueError:
             return hex(val)
         return f'{val:#x} {Enum.__repr__(member)}'
+
+    def _print_to_stream(self, s: TextIOBase, v: bool, indent: int) -> None:
+        step, separator, separator_verbose = PwnType._print_setup(v)
+        s.write(repr(self) if v else str(self))
+        s.write(',')
+        s.write(separator)
 
 
 class CFlag(CEnum):
