@@ -562,7 +562,7 @@ class PwnType:
     @staticmethod
     def _print_setup(verbose: bool) -> tuple[int, str, str]:
         """
-        Return ``step``, ``separator`` and ``separator_verbose`` with the
+        Return ``step``, ``separator`` and ``opening_separator`` with the
         given verbosity.
         """
         if verbose:
@@ -866,7 +866,7 @@ class CArray(PwnType, Generic[ArrayItemT]):
     """
     _components: list[PwnType] | None
 
-    def __init__(self, view: memoryview | None = None) -> None:
+    def __init__(self, view: BytesLike | memoryview | None = None) -> None:
         if not hasattr(self, '_type_') or not hasattr(self, '_count_'):
             raise NotImplementedError('CArray subclass must define _type_ and _count_')
         super().__init__(view)
@@ -976,9 +976,9 @@ class CArray(PwnType, Generic[ArrayItemT]):
         return iter(self._components)
 
     def _print_to_stream(self, s: TextIOBase, v: bool, indent: int) -> None:
-        step, separator, separator_verbose = PwnType._print_setup(v)
+        step, separator, opening_separator = PwnType._print_setup(v)
         s.write('[')
-        s.write(separator_verbose)
+        s.write(opening_separator)
         indent += step
         w = len(str(self._int_count))
         for i in range(self._int_count):
@@ -1011,12 +1011,12 @@ class CCharArray(CArray[int]):
     _type_ = BaseCType.char
 
     def _print_to_stream(self, s: TextIOBase, v: bool, indent: int) -> None:
-        step, separator, separator_verbose = PwnType._print_setup(v)
+        step, separator, opening_separator = PwnType._print_setup(v)
         s.write('<')
         if not v:
             s.write(bytes(self._view).hex(' '))
         elif self._len > 16:
-            s.write(separator_verbose)
+            s.write(opening_separator)
             indent += step
             for i in range(0, self._int_count, 16):
                 s.write(' ' * indent)
@@ -1225,7 +1225,7 @@ class CStruct(PwnType):
     _int_offsets: dict[str, int]
     _int_bitfields: dict[str, tuple[int, int]]
 
-    def __init__(self, view: memoryview | None = None) -> None:
+    def __init__(self, view: BytesLike | memoryview | None = None) -> None:
         if not hasattr(self, '_fields_'):
             raise NotImplementedError('CStruct subclass must define _fields_')
         super().__init__(view)
@@ -1371,11 +1371,11 @@ class CStruct(PwnType):
         return bytes(self._view[: self._int_offsets[field_name]])
 
     def _print_to_stream(self, s: TextIOBase, v: bool, indent: int) -> None:
-        step, separator, separator_verbose = PwnType._print_setup(v)
+        step, separator, opening_separator = PwnType._print_setup(v)
         # use max offset as width
         w = max(len(hex(off)) for off in self._int_offsets.values()) + 1
         s.write('{')
-        s.write(separator_verbose)
+        s.write(opening_separator)
         indent += step
         for field, value in self._components.items():
             off = self._int_offsets[field]
@@ -1459,7 +1459,7 @@ class CUnion(PwnType):
     """
     _components: OrderedDict[str, CompCValue]
 
-    def __init__(self, view: memoryview | None = None) -> None:
+    def __init__(self, view: BytesLike | memoryview | None = None) -> None:
         if not hasattr(self, '_fields_'):
             raise NotImplementedError('CUnion subclass must define _fields_')
         super().__init__(view)
@@ -1530,9 +1530,9 @@ class CUnion(PwnType):
         raise ValueError(f"Can not access struct with '{_type(key)}' subscript")
 
     def _print_to_stream(self, s: TextIOBase, v: bool, indent: int) -> None:
-        step, separator, separator_verbose = PwnType._print_setup(v)
+        step, separator, opening_separator = PwnType._print_setup(v)
         s.write('{')
-        s.write(separator_verbose)
+        s.write(opening_separator)
         indent += step
         for field, value in self._components.items():
             s.write(' ' * indent)
@@ -1593,7 +1593,7 @@ class CEnum(PwnType):
     ``IntEnum`` will be initialized to resolve the value on the memory.
     """
 
-    def __init__(self, view: memoryview | None = None) -> None:
+    def __init__(self, view: BytesLike | memoryview | None = None) -> None:
         if not hasattr(self, '_size_type_') or not hasattr(self, '_disp_type_'):
             msg = 'CEnum subclass must define _size_type_ and _disp_type_'
             raise NotImplementedError(msg)
@@ -1627,25 +1627,18 @@ class CEnum(PwnType):
             return int(self) == value
         return super().__eq__(value)
 
-    def __str__(self) -> str:
+    def _print_to_stream(self, s: TextIOBase, v: bool, _: int) -> None:
+        _, separator, _ = PwnType._print_setup(v)
         val = int(self)
         try:
             member = self._disp_type_(val)
         except ValueError:
-            return hex(val)
-        return f'{val:#x} <{Enum.__str__(member)}>'
-
-    def __repr__(self) -> str:
-        val = int(self)
-        try:
-            member = self._disp_type_(val)
-        except ValueError:
-            return hex(val)
-        return f'{val:#x} {Enum.__repr__(member)}'
-
-    def _print_to_stream(self, s: TextIOBase, v: bool, indent: int) -> None:
-        step, separator, separator_verbose = PwnType._print_setup(v)
-        s.write(repr(self) if v else str(self))
+            s.write(hex(val))
+        else:
+            if v:
+                s.write(f'{val:#x} {Enum.__repr__(member)}')
+            else:
+                s.write(f'{val:#x} <{Enum.__str__(member)}>')
         s.write(',')
         s.write(separator)
 
@@ -1691,17 +1684,20 @@ class CFlag(CEnum):
     ``IntFlag`` will be initialized to resolve the value on the memory.
     """
 
-    def __init__(self, view: memoryview | None = None) -> None:
-        super().__init__(view)
-
-    def __str__(self) -> str:
+    def _print_to_stream(self, s: TextIOBase, v: bool, _: int) -> None:
+        _, separator, _ = PwnType._print_setup(v)
         val = int(self)
-        return f'{val:#x} <{Flag.__str__(self._disp_type_(val))}>'
-
-    def __repr__(self) -> str:
-        val = int(self)
-        return f'{val:#x} {Flag.__repr__(self._disp_type_(val))}'
-
+        try:
+            member = self._disp_type_(val)
+        except ValueError:
+            s.write(hex(val))
+        else:
+            if v:
+                s.write(f'{val:#x} {Flag.__repr__(self._disp_type_(val))}')
+            else:
+                s.write(f'{val:#x} <{Flag.__str__(self._disp_type_(val))}>')
+        s.write(',')
+        s.write(separator)
 
 def mk_anonymous_carray(
     elem_type: CType,
