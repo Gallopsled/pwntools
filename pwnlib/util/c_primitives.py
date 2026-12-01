@@ -231,18 +231,6 @@ def _type(o: Any) -> str:
     return type(o).__name__
 
 
-def _separator(s: TextIOBase, v: bool) -> None:
-    if v:
-        s.write('\n')
-    else:
-        s.write(' ')
-
-
-def _verbose_separator(s: TextIOBase, v: bool) -> None:
-    if v:
-        s.write('\n')
-
-
 def _remove_non_verbose_tail(s: TextIOBase, v: bool) -> None:
     if not v:
         s.seek(s.tell() - 2)
@@ -385,7 +373,8 @@ class PwnType:
     Arguments:
         view: Pass an existing memory view so that variables will be placed on that
               region of memory later, or ``None`` to allocate a new region of memory
-              to place variables.
+              to place variables. Passing ``str`` or ``bytes`` is equivalent to
+              passing the underlying memoryview.
     """
 
     _32_size_cache_: int
@@ -414,11 +403,17 @@ class PwnType:
     _view: memoryview
     _len: int
 
-    def __init__(self, view: memoryview | None) -> None:
+    def __init__(self, view: str | bytes | memoryview | None) -> None:
         self._len = PwnType._calc_size(self)
         if view is None:
             self._buf = bytearray(self._len)
             self._view = memoryview(self._buf)
+        elif isinstance(view, str):
+            self._buf = None
+            self._view = memoryview(_need_bytes(view))
+        elif isinstance(view, bytes):
+            self._buf = None
+            self._view = memoryview(view)
         else:
             self._buf = None
             self._view = view
@@ -578,13 +573,15 @@ class PwnType:
             indent: The current indentation.
             o: The composite object to write.
         """
+        separator = '\n' if v else ' '
+        separator_verbose = '\n' if v else ''
         step = 2 if v else 0
         if isinstance(o, CCharArray):
             s.write('<')
             if not v:
                 s.write(bytes(o._view).hex(' '))
             elif o._len > 16:
-                _verbose_separator(s, v)
+                s.write(separator_verbose)
                 indent += step
                 for i in range(0, o._int_count, 16):
                     s.write(' ' * indent)
@@ -593,7 +590,7 @@ class PwnType:
                     s.write('|')
                     s.writelines(chr(e) if 0x20 <= e < 0x7F else '.' for e in b)
                     s.write('|')
-                    _separator(s, v)
+                    s.write(separator)
                 indent -= step
                 s.write(' ' * indent)
             else:
@@ -603,10 +600,10 @@ class PwnType:
                 s.writelines(chr(e) if 0x20 <= e < 0x7F else '.' for e in b)
                 s.write('|')
             s.write('>,')
-            _separator(s, v)
+            s.write(separator)
         elif isinstance(o, CArray):
             s.write('[')
-            _verbose_separator(s, v)
+            s.write(separator_verbose)
             indent += step
             w = len(str(o._int_count))
             for i in range(o._int_count):
@@ -622,17 +619,17 @@ class PwnType:
                         o._int_size * 8,
                     )
                     s.write(f'{unpacked:#x},')
-                    _separator(s, v)
+                    s.write(separator)
             _remove_non_verbose_tail(s, v)
             indent -= step
             s.write(' ' * indent)
             s.write('],')
-            _separator(s, v)
+            s.write(separator)
         elif isinstance(o, CStruct):
             # use max offset as width
             w = max(len(hex(off)) for off in o._int_offsets.values()) + 1
             s.write('{')
-            _verbose_separator(s, v)
+            s.write(separator_verbose)
             indent += step
             for field, value in o._components.items():
                 off = o._int_offsets[field]
@@ -644,15 +641,15 @@ class PwnType:
                 else:  # isinstance(value[0], int)
                     unpacked = o._get_int(field)
                     s.write(f'{unpacked:#x},')
-                    _separator(s, v)
+                    s.write(separator)
             _remove_non_verbose_tail(s, v)
             indent -= step
             s.write(' ' * indent)
             s.write('},')
-            _separator(s, v)
+            s.write(separator)
         elif isinstance(o, CUnion):
             s.write('{')
-            _verbose_separator(s, v)
+            s.write(separator_verbose)
             indent += step
             for field, value in o._components.items():
                 s.write(' ' * indent)
@@ -663,16 +660,16 @@ class PwnType:
                 else:  # isinstance(value, int)
                     unpacked = unpack(bytes(o._view[:value]), value * 8)
                     s.write(f'{unpacked:#x},')
-                    _separator(s, v)
+                    s.write(separator)
             _remove_non_verbose_tail(s, v)
             indent -= step
             s.write(' ' * indent)
             s.write('},')
-            _separator(s, v)
+            s.write(separator)
         elif isinstance(o, CEnum):
             s.write(repr(o) if v else str(o))
             s.write(',')
-            _separator(s, v)
+            s.write(separator)
         else:
             raise NotImplementedError(f'{_type(o)} is not a PwnType instance')
 
