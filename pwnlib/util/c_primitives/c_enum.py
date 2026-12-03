@@ -3,12 +3,14 @@ from io import TextIOBase
 from typing import Any, Generic, overload
 
 from pwnlib.util.c_primitives.c_base import (
-    BaseCType,
     BytesLike,
     CType,
+    Layout,
+    OSFingerprint,
     PwnType,
     _type,
 )
+from pwnlib.util.c_primitives.c_scalar import ScalarType
 from pwnlib.util.packing import pack, unpack
 
 
@@ -24,7 +26,7 @@ class CEnum(PwnType):
         ...     X2 = 2
         ...
         >>> class X(CEnum):
-        ...     _size_type_ = BaseCType.int
+        ...     _size_type_ = ScalarType.int
         ...     _disp_type_ = XEnum
         ...
         >>> Xarr = mk_anonymous_carray(X, 1)
@@ -54,11 +56,15 @@ class CEnum(PwnType):
     ``IntEnum`` will be initialized to resolve the value on the memory.
     """
 
-    def __init__(self, view: BytesLike | memoryview | None = None) -> None:
+    def __init__(self, view: BytesLike | memoryview | None = None, ctx: OSFingerprint | None = None) -> None:
         if not hasattr(self, '_size_type_') or not hasattr(self, '_disp_type_'):
             msg = 'CEnum subclass must define _size_type_ and _disp_type_'
             raise NotImplementedError(msg)
-        super().__init__(view)
+        super().__init__(view, ctx)
+
+    @classmethod
+    def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
+        return cls._size_type_._calc_layout(ctx)
 
     def __getitem__(self, key: slice) -> bytes:
         b = self._get_slice(key)
@@ -81,7 +87,7 @@ class CEnum(PwnType):
         return typ
 
     def __int__(self) -> int:
-        return unpack(bytes(self._view), self._len * 8)
+        return self._unpack_view()
 
     def __eq__(self, value: object, /) -> bool:
         if isinstance(value, int):
@@ -89,7 +95,7 @@ class CEnum(PwnType):
         return super().__eq__(value)
 
     def _print_to_stream(self, s: TextIOBase, v: bool, _: int) -> None:
-        _, separator, _ = PwnType._print_setup(v)
+        _, separator, _ = PwnType._print_setup[v]
         val = int(self)
         try:
             member = self._disp_type_(val)
@@ -116,7 +122,7 @@ class CFlag(CEnum):
         ...     X2 = 2
         ...
         >>> class X(CFlag):
-        ...     _size_type_ = BaseCType.int
+        ...     _size_type_ = ScalarType.int
         ...     _disp_type_ = XFlag
         ...
         >>> Xarr = mk_anonymous_carray(X, 1)
@@ -146,7 +152,7 @@ class CFlag(CEnum):
     """
 
     def _print_to_stream(self, s: TextIOBase, v: bool, _: int) -> None:
-        _, separator, _ = PwnType._print_setup(v)
+        _, separator, _ = PwnType._print_setup[v]
         val = int(self)
         try:
             member = self._disp_type_(val)

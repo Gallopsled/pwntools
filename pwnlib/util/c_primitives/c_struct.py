@@ -3,20 +3,24 @@ from io import TextIOBase
 from typing import Any, overload
 
 from pwnlib.context import context
+from pwnlib.util.c_primitives.c_array import CArray
 from pwnlib.util.c_primitives.c_base import (
-    BaseCType,
     BitFieldCType,
     BytesLike,
-    CArray,
     CompCValue,
+    CompositeType,
     CType,
+    Layout,
+    OSFingerprint,
     PwnType,
+    _align_up,
     _type,
 )
+from pwnlib.util.c_primitives.c_scalar import ScalarType
 from pwnlib.util.packing import unpack
 
 
-class CStruct(PwnType):
+class CStruct(CompositeType):
     r"""
     Base type of C structure. A structure can be accessed like member, or ``dict``.
     E.g., to access flags in a FILE struct instance one can write ``file._flags`` or
@@ -30,9 +34,9 @@ class CStruct(PwnType):
         >>> from pwnlib.util.c_primitives import *
         >>> class CString(CStruct):
         ...     _fields_ = [
-        ...         ('size', BaseCType.uint),
-        ...         ('flag', BaseCType.char, 3, 3),
-        ...         ('string', BaseCType.void_p),
+        ...         ('size', ScalarType.uint),
+        ...         ('flag', ScalarType.char, 3, 3),
+        ...         ('string', ScalarType.void_p),
         ...     ]
         ...     # recommends adding type hints to enable LSP auto completion
         ...     size: int
@@ -89,20 +93,20 @@ class CStruct(PwnType):
 
         >>> class StructA(CStruct):
         ...     _fields_ = [
-        ...         ('f1', BaseCType.int @ 3),
-        ...         ('f2', BaseCType.int @ 5),
-        ...         ('f3', BaseCType.int @ 24, 4, 4),
-        ...         ('f4', BaseCType.char, 7, 7),
-        ...         ('f5', BaseCType.uint @ 20),
-        ...         ('f6', BaseCType.byte),
-        ...         ('f7', BaseCType.uint @ 10),
+        ...         ('f1', ScalarType.int @ 3),
+        ...         ('f2', ScalarType.int @ 5),
+        ...         ('f3', ScalarType.int @ 24, 4, 4),
+        ...         ('f4', ScalarType.char, 7, 7),
+        ...         ('f5', ScalarType.uint @ 20),
+        ...         ('f6', ScalarType.byte),
+        ...         ('f7', ScalarType.uint @ 10),
         ...     ]
         ...
         >>> class StructB(CStruct):
         ...     _fields_ = [
-        ...         ('fa', BaseCType.int @ 25),
-        ...         ('fb', BaseCType.ulonglong @ 32),
-        ...         ('fc', BaseCType.ulonglong @ 48),
+        ...         ('fa', ScalarType.int @ 25),
+        ...         ('fb', ScalarType.ulonglong @ 32),
+        ...         ('fc', ScalarType.ulonglong @ 48),
         ...     ]
         ...
         >>> a = StructA()
@@ -133,19 +137,19 @@ class CStruct(PwnType):
         b'\x00\x00\x00\x00\x00\x00\x00\x00'
         >>> b.offsetof('fa') == b.offsetof('fb') == 0 and b.offsetof('fc') == 8
         True
-        >>> mk_anonymous_cstruct([('x', BaseCType.uchar @ 9)])()
+        >>> mk_anonymous_cstruct([('x', ScalarType.uchar @ 9)])()
         Traceback (most recent call last):
         ...
         ValueError: Field 'x' takes bitsmore than it can hold (9 bits)
-        >>> mk_anonymous_cstruct([('x', (mk_anonymous_carray(BaseCType.int, 1), 1))])()
+        >>> mk_anonymous_cstruct([('x', (mk_anonymous_carray(ScalarType.int, 1), 1))])()
         Traceback (most recent call last):
         ...
-        ValueError: Only BaseCType supports bitfield
-        >>> mk_anonymous_cstruct([('x', BaseCType.uchar @ 0)])()
+        ValueError: Only ScalarType supports bitfield
+        >>> mk_anonymous_cstruct([('x', ScalarType.uchar @ 0)])()
         Traceback (most recent call last):
         ...
         ValueError: bitlen == 0 is unsupported, use explicit offset instead
-        >>> bad_value = mk_anonymous_cstruct([('x', BaseCType.uchar @ 3)])()
+        >>> bad_value = mk_anonymous_cstruct([('x', ScalarType.uchar @ 3)])()
         >>> bad_value.x = 8
         Traceback (most recent call last):
         ...
@@ -163,9 +167,9 @@ class CStruct(PwnType):
     targets.
 
     To support bitfield in C, the second element, member type, can be a tuple consisting
-    of a :class:`pwnlib.util.c_primitives.BaseCType` and an ``int`` to indicate how
-    many bits the member takes. Alternatively, you can use ``@`` on a ``BaseCType`` to
-    simplify bitfield representation like ``BaseCType.int @ 24``.
+    of a :class:`pwnlib.util.c_primitives.ScalarType` and an ``int`` to indicate how
+    many bits the member takes. Alternatively, you can use ``@`` on a ``ScalarType`` to
+    simplify bitfield representation like ``ScalarType.int @ 24``.
 
     .. note::
         Bitfield size is inconsistent with compilers, e.g. ``int : 24``, which should
@@ -202,33 +206,102 @@ class CStruct(PwnType):
     """
     _int_offsets: dict[str, int]
     _int_bitfields: dict[str, tuple[int, int]]
+    _align_: int
+    _packed_: bool = False
 
-    def __init__(self, view: BytesLike | memoryview | None = None) -> None:
+    def __init__(
+        self,
+        view: BytesLike | memoryview | None = None,
+        ctx: OSFingerprint | None = None,
+    ) -> None:
         if not hasattr(self, '_fields_'):
             raise NotImplementedError('CStruct subclass must define _fields_')
-        super().__init__(view)
+        if self._packed_ and hasattr(self, '_align_') and self._align_ != 1:
+            raise AttributeError(
+                f"{_type(self)} can't be packed with alignment={self._align_}",
+            )
+        super().__init__(view, ctx)
 
-        self._int_offsets = getattr(self, f'_offsets{context.bits}_')
-        self._int_bitfields = getattr(self, f'_bitfields{context.bits}_')
+        self._int_offsets = type(self)._get_layout(ctx).offsets
         self._components = OrderedDict()
         for field in self._fields_:
             field_t = field[1]
             off = self._int_offsets[field[0]]
             if isinstance(field_t, tuple):  # bitfield
                 field_t = field_t[0]
-            if isinstance(field_t, BaseCType):
-                self._components[field[0]] = PwnType._calc_size(field_t)
+            size = field_t._get_layout(self._ctx).size
+            if issubclass(field_t, CArray) and size == 0:
+                self._components[field[0]] = field_t(self._view[off:])
             else:
-                size = PwnType._calc_size(field_t)
-                assert issubclass(field_t, PwnType)
-                if issubclass(field_t, CArray) and size == 0:
-                    self._components[field[0]] = field_t(self._view[off:])
+                self._components[field[0]] = field_t(self._view[off : off + size])
+
+    @classmethod
+    def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
+        size = 0
+        struct_align = 0
+        offsets: dict[str, int | tuple[int, int, int]] = {}
+
+        max_align = 1 if cls._packed_ else 0x100  # larger than any alignment
+        bitstart = 0
+        is64b = ctx.bits == 64
+        for idx, field in enumerate(cls._fields_):
+            field_t = field[1]
+            if isinstance(field_t, type):
+                # not bitfield
+                bitstart = 0
+                layout = field_t._get_layout(ctx)
+                int_align = min(layout.align, max_align)
+                if len(field) == 4:
+                    offset = field[2] if is64b else field[3]
                 else:
-                    self._components[field[0]] = field_t(self._view[off : off + size])
+                    offset = _align_up(size, int_align)
+                offsets[field[0]] = offset
+
+            elif isinstance(field_t, tuple):
+                # bitfield
+                field_t = field_t[0]
+                bitlen = field_t[1]
+                layout = field_t._get_layout(ctx)
+                int_align = min(layout.align, max_align)
+                max_bitlen = layout.size * 8
+                # fmt: off
+                if bitlen == 0:
+                    bitstart = 0
+                    continue
+                if not isinstance(field_t, ScalarType):
+                    raise ValueError('Only ScalarType supports bitfield')
+                if bitlen > max_bitlen or bitlen < 0:
+                    raise ValueError(f"Field '{field[0]}' takes bits"
+                                     f"more than it can hold ({bitlen} bits)")
+                # fmt: on
+
+                if bitstart + bitlen > max_bitlen or len(field) == 4:
+                    # the previous container can't hold current bitfield
+                    # or user set explicit offset
+                    bitstart = 0
+
+                if len(field) == 4:
+                    offset = field[2] if is64b else field[3]
+                elif bitstart and bitlen:
+                    # adjacent bitfields and they are fit in one real field
+                    # bitstart != 0 ensures idx - 1 is accessible
+                    prev_field = cls._fields_[idx - 1][0]
+                    offset = offsets[prev_field][0]
+                else:
+                    offset = _align_up(size, int_align)
+                offsets[field[0]] = (offset, bitstart, bitlen)
+                bitstart += bitlen
+
+            # struct { long x:4; int y:8; } may lead to size decrease
+            size = max(size, _align_up(offset + layout.size, layout.align))
+            struct_align = max(struct_align, layout.align)
+
+        align = min(struct_align, max_align)
+        return Layout(_align_up(size, align), align, offsets)
 
     def _get_int(self, field: str) -> int:
         """
-        A specific getter for accessing BaseCType field in CStruct to support bitfield
+        A specific getter for accessing ScalarType field in CStruct to support bitfield
         and general number.
 
         Arguments:
@@ -349,7 +422,7 @@ class CStruct(PwnType):
         return bytes(self._view[: self._int_offsets[field_name]])
 
     def _print_to_stream(self, s: TextIOBase, v: bool, indent: int) -> None:
-        step, separator, opening_separator = PwnType._print_setup(v)
+        step, separator, opening_separator = PwnType._print_setup[v]
         # use max offset as width
         w = max(len(hex(off)) for off in self._int_offsets.values()) + 1
         s.write('{')
@@ -381,7 +454,7 @@ def mk_anonymous_cstruct(
 
     Examples:
         >>> from pwnlib.util.c_primitives import *
-        >>> mk_anonymous_cstruct([('aaa', BaseCType.int)])()
+        >>> mk_anonymous_cstruct([('aaa', ScalarType.int)])()
         {
           +0x0 aaa = 0x0,
         }

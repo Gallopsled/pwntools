@@ -4,17 +4,21 @@ from typing import Any, Generic, overload
 
 from pwnlib.util.c_primitives.c_base import (
     ArrayItemT,
-    BaseCType,
     BytesLike,
     CompCValue,
+    CompositeType,
     CType,
+    Layout,
+    OSFingerprint,
     PwnType,
+    _align_up,
     _type,
 )
+from pwnlib.util.c_primitives.c_scalar import ScalarType
 from pwnlib.util.packing import unpack
 
 
-class CArray(PwnType, Generic[ArrayItemT]):
+class CArray(CompositeType, Generic[ArrayItemT]):
     r"""
     A generic array to implement statments like ``int arr[3];`` in C. An array can be
     accessed with ``int`` subscript. ``slice`` is used to access underlying memory view
@@ -25,9 +29,10 @@ class CArray(PwnType, Generic[ArrayItemT]):
         A named array with 4 ints:
 
         >>> from pwnlib.util.c_primitives import *
+        >>> from pwnlib.context import context
         >>> context.clear(arch='i386')
         >>> class Int4(CArray):
-        ...     _type_ = BaseCType.int
+        ...     _type_ = ScalarType.int
         ...     _count_ = 4
         ...
         >>> buf = bytearray(32)
@@ -49,49 +54,53 @@ class CArray(PwnType, Generic[ArrayItemT]):
         ]
         >>> for e in arr:
         ...     print(e)
-        322376503
-        3199065600
-        239
-        0
+        0x13371337
+        0xbeadde00
+        0xef
+        0x0
         >>> arr[2:6]
         b'7\x13\x00\xde'
         >>> arr[1]
-        3199065600
+        0xbeadde00
         >>> arr[1] == arr[-3]
         True
 
         An anonymous array with 2 composite type elements and 8 as alignment:
 
-        >>> anon_struct = mk_anonymous_cstruct([('k', BaseCType.char), ('v', BaseCType.ushort)])
+        >>> anon_struct = mk_anonymous_cstruct([('k', ScalarType.char), ('v', ScalarType.ushort)])
         >>> anon_cls = mk_anonymous_carray(anon_struct, 2, 8)
+        >>> # anon_cls._align_ == 8, it's not the internal alignment for
+        >>> # elements, but the external alignment for composite types which
+        >>> # contain it.
         >>> anon = anon_cls()
         >>> len(anon)
-        16
+        8
         >>> anon[0] = None
         Traceback (most recent call last):
         ...
         ValueError: Can't set AnonymousCStruct with NoneType
         >>> anon[0] = b'KVPR'
         >>> print(next(iter(anon)))
-        {0x4b, 0x5250}
+        {'K', 0x5250}
         >>> class DictLen(CStruct):
         ...     _fields_ = [
         ...         ('dict', anon_cls),
-        ...         ('capacity', BaseCType.int),
+        ...         ('capacity', ScalarType.int),
         ...     ]
         ...
         >>> DictLen().offsetof('capacity')
-        16
+        8
         >>> len(DictLen())
-        24
+        16
+        >>> # dict: 8B + 8B padding; capacity: 4B + 12B padding
 
         Array length can be 0, but the only way to use it is via ``CStruct``.
 
         >>> from pwnlib.util.packing import p64
         >>> class Chunk(CStruct):
         ...     _fields_ = [
-        ...         ('prev_size', BaseCType.ulong),
-        ...         ('size', BaseCType.long),
+        ...         ('prev_size', ScalarType.ulong),
+        ...         ('size', ScalarType.long),
         ...         ('chunk', mk_anonymous_cchararray(0)),
         ...     ]
         ...
@@ -109,7 +118,7 @@ class CArray(PwnType, Generic[ArrayItemT]):
 
         Initialize a 0-size array with ``None`` or 0-size ``memoryview`` is invalid.
 
-        >>> vararr = mk_anonymous_carray(BaseCType.int, 0)
+        >>> vararr = mk_anonymous_carray(ScalarType.int, 0)
         >>> vararr()
         Traceback (most recent call last):
         ...
@@ -144,36 +153,44 @@ class CArray(PwnType, Generic[ArrayItemT]):
     How many elements does the CArray contains. This may be variable as
     ``_count_`` may be set to ``0`` to indicate a variable array.
     """
-    _components: list[PwnType] | None
+    _components: list[PwnType]
 
-    def __init__(self, view: BytesLike | memoryview | None = None) -> None:
+    def __init__(
+        self,
+        view: BytesLike | memoryview | None = None,
+        ctx: OSFingerprint | None = None,
+    ) -> None:
         if not hasattr(self, '_type_') or not hasattr(self, '_count_'):
             raise NotImplementedError('CArray subclass must define _type_ and _count_')
-        super().__init__(view)
+        super().__init__(view, ctx)
         if self._len == 0:
             if self._buf is not None:
                 raise BufferError('Allocating zero-length array')
             if len(self._view) == 0:
                 raise BufferError('Zero-length array has no writable memory')
+        self._variable = self._len == 0
 
-        self._int_size = PwnType._calc_size(self._type_)
-        if not hasattr(self, '_align_'):
-            self._align_ = self._int_size
-        if self._len:
-            self._int_count = self._count_
-        else:
+        layout = type(self)._type_._get_layout(self._ctx)
+        self._int_size = layout.size
+        step = _align_up(layout.size, layout.align)
+        if self._variable:
             self._len = len(self._view)
-            self._int_count = self._len // self._align_
-
-        if isinstance(self._type_, BaseCType):
-            self._components = None
+            self._int_count = self._len // step
         else:
-            step = self._align_
-            assert issubclass(self._type_, PwnType)
-            self._components = [
-                self._type_(self._view[i * step : i * step + self._int_size])
-                for i in range(self._int_count)
-            ]
+            self._int_count = self._count_
+
+        step = max(layout.align, layout.size)
+        self._components = [
+            self._type_(self._view[i * step : i * step + self._int_size])
+            for i in range(self._int_count)
+        ]
+
+    @classmethod
+    def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
+        elem_layout = cls._type_._calc_layout(ctx)
+        align = cls._align_ if hasattr(cls, '_align_') else elem_layout.align
+        size = cls._count_ * max(elem_layout.size, elem_layout.align)
+        return Layout(size, align)
 
     @overload
     def __getitem__(self, key: slice) -> bytes: ...
@@ -191,14 +208,6 @@ class CArray(PwnType, Generic[ArrayItemT]):
                 idx += self._int_count
             if idx >= self._int_count or idx < 0:
                 raise IndexError(f'Illegal index on elements')
-            if self._components is None:
-                start = self._align_ * idx
-                end = start + self._int_size
-                return unpack(
-                    bytes(self._view[start:end]),
-                    self._int_size * 8,
-                )
-            # isinstance(self._components, list)
             return self._components[idx]
         raise ValueError(f"Can not access struct with '{_type(key)}' subscript")
 
@@ -218,45 +227,21 @@ class CArray(PwnType, Generic[ArrayItemT]):
                 idx += self._int_count
             if idx >= self._int_count or idx < 0:
                 raise IndexError(f'Illegal index on elements')
-            if self._components is None:
-                if not self._set_int_from(self._align_ * idx, self._int_size, value):
-                    raise ValueError(f"Can't set int with {_type(value)}")
-            else:
-                # isinstance(self._components, list[PwnType])
-                # a.k.a. isinstance(self._type_, PwnType)
-                typ = self._components[idx]._copy_from(value)
-                if typ is not None:
-                    expected = self._type_
-                    raise ValueError(f"Can't set {_type(expected)} with {_type(typ)}")
+            typ = self._components[idx]._copy_from(value)
+            if typ is not None:
+                expected = self._type_
+                raise ValueError(f"Can't set {_type(expected)} with {_type(typ)}")
             return
 
         raise ValueError(f"Can not access array with '{_type(key)}' subscript")
 
-    def _int_iterator(self) -> Iterator[int]:
-        """
-        A generator function to support iterating ``BaseCType`` ``CArray``.
-
-        Returns:
-            An iterator to iterate over underlying ``int`` values.
-        """
-        for i in range(self._int_count):
-            off = i * self._align_
-            bits = self._int_size * 8
-            yield unpack(bytes(self._view[off : off + self._int_size]), bits)
-
-    @overload
-    def __iter__(self: CArray[int]) -> Iterator[int]: ...
-
-    @overload
     def __iter__(self: CArray[ArrayItemT]) -> Iterator[ArrayItemT]: ...
 
     def __iter__(self) -> Iterator[CompCValue]:
-        if self._components is None:
-            return self._int_iterator()
         return iter(self._components)
 
     def _print_to_stream(self, s: TextIOBase, v: bool, indent: int) -> None:
-        step, separator, opening_separator = PwnType._print_setup(v)
+        step, separator, opening_separator = PwnType._print_setup[v]
         s.write('[')
         s.write(opening_separator)
         indent += step
@@ -288,10 +273,10 @@ class CCharArray(CArray[int]):
     hexdump of elements.
     """
 
-    _type_ = BaseCType.char
+    _type_ = ScalarType.char
 
     def _print_to_stream(self, s: TextIOBase, v: bool, indent: int) -> None:
-        step, separator, opening_separator = PwnType._print_setup(v)
+        step, separator, opening_separator = PwnType._print_setup[v]
         s.write('<')
         if not v:
             s.write(bytes(self._view).hex(' '))
@@ -317,6 +302,7 @@ class CCharArray(CArray[int]):
         s.write('>,')
         s.write(separator)
 
+
 def mk_anonymous_carray(
     elem_type: CType,
     count: int,
@@ -327,7 +313,7 @@ def mk_anonymous_carray(
 
     Examples:
         >>> from pwnlib.util.c_primitives import *
-        >>> mk_anonymous_carray(BaseCType.int, 2)()
+        >>> mk_anonymous_carray(ScalarType.int, 2)()
         [
           [0] = 0x0,
           [1] = 0x0,
@@ -338,6 +324,7 @@ def mk_anonymous_carray(
         fields['_align_'] = align
     return type(f'AnonymousCArray[{_type(elem_type)}]', (CArray,), fields)
 
+
 def mk_anonymous_cchararray(count: int) -> type[CCharArray]:
     """
     Factory function to generate an anonymous ``CCharArray``.
@@ -347,5 +334,5 @@ def mk_anonymous_cchararray(count: int) -> type[CCharArray]:
         >>> mk_anonymous_cchararray(5)(memoryview(b'hello'))
         <68 65 6c 6c 6f  |hello|>
     """
-    fields: dict[str, Any] = {'_type_': BaseCType.char, '_count_': count}
+    fields: dict[str, Any] = {'_type_': ScalarType.char, '_count_': count}
     return type('AnonymousCCharArray', (CCharArray,), fields)

@@ -2,19 +2,23 @@ from collections import OrderedDict
 from io import TextIOBase
 from typing import Any, overload
 
+from pwnlib.util.c_primitives.c_array import CArray
 from pwnlib.util.c_primitives.c_base import (
-    BaseCType,
     BytesLike,
-    CArray,
     CompCValue,
+    CompositeType,
     CType,
+    Layout,
+    OSFingerprint,
     PwnType,
+    _align_up,
     _type,
 )
+from pwnlib.util.c_primitives.c_scalar import ScalarType
 from pwnlib.util.packing import unpack
 
 
-class CUnion(PwnType):
+class CUnion(CompositeType):
     r"""
     Base type of C union. Like struct, you can access members with dot or like
     ``dict``. E.g., to access ``sival_int`` in a ``sigval`` instance, one can write
@@ -25,9 +29,9 @@ class CUnion(PwnType):
         >>> from pwnlib.util.c_primitives import *
         >>> class XU(CUnion):
         ...     _fields_ = [
-        ...         ('a', BaseCType.uint),
-        ...         ('b', BaseCType.char),
-        ...         ('c', BaseCType.longlong),
+        ...         ('a', ScalarType.uint),
+        ...         ('b', ScalarType.char),
+        ...         ('c', ScalarType.longlong),
         ...     ]
         ...
         >>> xu = XU()
@@ -51,7 +55,7 @@ class CUnion(PwnType):
         b'\x00\xde\xbc\x9axV4\x12'
         >>> len(xu)
         8
-        >>> len(mk_anonymous_cunion([('a', mk_anonymous_cchararray(5)), ('b', BaseCType.int)])())
+        >>> len(mk_anonymous_cunion([('a', mk_anonymous_cchararray(5)), ('b', ScalarType.int)])())
         8
         >>> xu[:1] = b'123'
         Traceback (most recent call last):
@@ -74,26 +78,37 @@ class CUnion(PwnType):
     _fields_: list[tuple[str, CType]]
     """
     A ``list`` of types in the union. The type is described in a ``tuple``, the first
-    element is member name, and the secone one is member type.
+    element is member name, and the secone one is member type. Note that bitfield is
+    not supported.
     """
     _components: OrderedDict[str, CompCValue]
 
-    def __init__(self, view: BytesLike | memoryview | None = None) -> None:
+    def __init__(
+        self,
+        view: BytesLike | memoryview | None = None,
+        ctx: OSFingerprint | None = None,
+    ) -> None:
         if not hasattr(self, '_fields_'):
             raise NotImplementedError('CUnion subclass must define _fields_')
-        super().__init__(view)
+        super().__init__(view, ctx)
 
         self._components = OrderedDict()
         for field in self._fields_:
             field_t = field[1]
-            if isinstance(field_t, BaseCType):
-                self._components[field[0]] = PwnType._calc_size(field_t)
-            else:
-                size = PwnType._calc_size(field_t)
-                assert issubclass(field_t, PwnType)
-                if issubclass(field_t, CArray) and size == 0:
-                    size = self._len
-                self._components[field[0]] = field_t(self._view[:size])
+            layout = field_t._get_layout(self._ctx)
+            if issubclass(field_t, CArray) and layout.size == 0:
+                layout.size = self._len
+            self._components[field[0]] = field_t(self._view[: layout.size])
+
+    @classmethod
+    def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
+        elem_layouts = [field[1]._calc_layout(ctx) for field in cls._fields_]
+        if hasattr(cls, '_align_'):
+            align = cls._align_
+        else:
+            align = max(layout.align for layout in elem_layouts)
+        size = max(layout.size for layout in elem_layouts)
+        return Layout(_align_up(size, align), align)
 
     def __getattr__(self, name: str) -> CompCValue:
         if '_components' not in self.__dict__ or name not in self._components:
@@ -149,7 +164,7 @@ class CUnion(PwnType):
         raise ValueError(f"Can not access struct with '{_type(key)}' subscript")
 
     def _print_to_stream(self, s: TextIOBase, v: bool, indent: int) -> None:
-        step, separator, opening_separator = PwnType._print_setup(v)
+        step, separator, opening_separator = PwnType._print_setup[v]
         s.write('{')
         s.write(opening_separator)
         indent += step
@@ -169,13 +184,14 @@ class CUnion(PwnType):
         s.write('},')
         s.write(separator)
 
+
 def mk_anonymous_cunion(fields: list[tuple[str, CType]]) -> type[CUnion]:
     """
     Factory function to generate an anonymous ``CUnion``.
 
     Examples:
         >>> from pwnlib.util.c_primitives import *
-        >>> mk_anonymous_cunion([('x', BaseCType.int), ('y', BaseCType.char)])()
+        >>> mk_anonymous_cunion([('x', ScalarType.int), ('y', ScalarType.char)])()
         {
           x = 0x0,
           y = 0x0,

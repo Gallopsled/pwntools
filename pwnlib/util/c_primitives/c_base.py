@@ -4,13 +4,14 @@ import builtins
 from enum import Enum
 from io import StringIO, TextIOBase
 from typing import Any, Generic, TypeAlias, TypeVar, overload
+from dataclasses import dataclass
 
 from pwnlib.context import context
 from pwnlib.util.packing import _need_bytes, pack, unpack
 
 CompCType: TypeAlias = type['PwnType']
-CType: TypeAlias = 'BaseCType | CompCType'
-BitFieldCType: TypeAlias = 'CType | tuple[BaseCType, int]'
+CType: TypeAlias = CompCType
+BitFieldCType: TypeAlias = 'CType | tuple[CType, int]'
 CompCValue: TypeAlias = 'int | PwnType'
 BytesLike: TypeAlias = str | bytes | bytearray
 ArrayItemT = TypeVar('ArrayItemT', bound='CompCValue')
@@ -39,125 +40,45 @@ def _type(o: Any) -> str:
     return type(o).__name__
 
 
-class BaseCType(Enum):
+def _align_up(n: int, align: int) -> int:
+    return (n + align - 1) // align * align
+
+
+"""
+Basic C types presented in enum. Types from ``ctypes`` is not reliable because on
+x86_64, ``c_longlong is c_long``, which means we have no way to distinguish it to
+calculate correct size when crossing architecture. This enum implement functions
+to provide correct type size and alignment on each platform in a hacky way.
+
+The basic data types are gathered by looking up keywords and including ``stdint.h``
+and ``stddef.h``.
+"""
+
+
+@dataclass(slots=True, frozen=True)
+class OSFingerprint:
+    arch: str
+    os: str
+    bits: int
+    endian: str
+
+
+@dataclass(repr=False, match_args=False, slots=True)
+class Layout:
+    size: int
     """
-    Basic C types presented in enum. Types from ``ctypes`` is not reliable because on
-    x86_64, ``c_longlong is c_long``, which means we have no way to distinguish it to
-    calculate correct size when crossing architecture. This enum implement functions
-    to provide correct type size and alignment on each platform in a hacky way.
-
-    The basic data types are gathered by looking up keywords and including ``stdint.h``
-    and ``stddef.h``.
+    How many bytes does the type occupies.
     """
-
-    char = 0
-    byte = 1
-    schar = 2
-    uchar = 3
-    bool = 4
-    int8_t = 5
-    uint8_t = 6
-
-    short = 0x10
-    word = 0x11
-    ushort = 0x12
-    int16_t = 0x13
-    uint16_t = 0x14
-
-    int = 0x20
-    dword = 0x21
-    uint = 0x22
-    int32_t = 0x23
-    uint32_t = 0x24
-    float = 0x25
-
-    long = 0x30
-    ulong = 0x31
-
-    void_p = 0x40
-    size_t = 0x41
-    ssize_t = 0x42
-    ptrdiff_t = 0x43
-
-    longlong = 0x50
-    qword = 0x51
-    ulonglong = 0x52
-    int64_t = 0x53
-    uint64_t = 0x54
-    double = 0x55
-
-    wchar_t = 0x60
-
-    long_double = 0x70
-
-    @staticmethod
-    def sizeof(e: BaseCType) -> builtins.int:
-        """
-        Returns ``sizeof(type)``. Some special sizes are confirmed via ``zig cc``
-        cross compiler.
-
-        Arguments:
-            e: One of ``BaseCType`` enums.
-
-        Returns:
-            The C-level size of ``e``.
-        """
-        enum_type = BaseCType(e.value & 0xF0)
-        match enum_type:
-            case BaseCType.char:
-                return 1
-            case BaseCType.short:
-                return 2
-            case BaseCType.int:
-                return 4
-            case BaseCType.longlong:
-                return 8
-            case BaseCType.void_p:
-                return context.bytes
-            case BaseCType.wchar_t:
-                return 2 if context.os == 'windows' else 4  # Windows use UTF-16
-            case BaseCType.long_double:
-                if context.arch == 'i386' and context.os == 'linux':
-                    return 12
-                return context.bytes * 2
-            case BaseCType.long:
-                if context.os == 'linux':
-                    return context.bytes
-                return 4  # Windows
-            case _:
-                raise NotImplementedError(f"sizeof '{_type(e)}' is not supported")
-
-    @staticmethod
-    def alignof(e: BaseCType) -> builtins.int:
-        """
-        Returns ``alignof(type)``. Some special alignments are confirmed via ``zig cc``
-        cross compiler.
-
-        Arguments:
-            e: One of ``BaseCType`` enums.
-
-        Returns:
-            The C-level alignment requirement of ``e``.
-        """
-        if context.arch == 'i386' and context.os == 'linux':
-            return min(4, BaseCType.sizeof(e))
-        if e is BaseCType.long_double and context.arch == 's390x':
-            return 8
-        return BaseCType.sizeof(e)
-
-    def __matmul__(self, bitlen: builtins.int) -> tuple[BaseCType, builtins.int]:
-        """
-        An alternative way to write bitfield. This shim converts ``BaseCType.int @ 24``
-        to ``(BaseCType.int, 24)``, which may help you write shorter field descriptor
-        in :class:`pwnlib.util.c_primitives.CStruct` definition.
-
-        Arguments:
-            bitlen: How many bits does the field takes.
-
-        Returns:
-            A tuple consists of the enum itself and the ``bitlen``.
-        """
-        return (self, bitlen)
+    align: int
+    """
+    The alignment requirement for the type.
+    """
+    offsets: dict[str, int | tuple[int, int, int]] | None = None
+    """
+    The cache for field offsets in the struct. If the field is bitfield,
+    store ``bitstart`` and ``bitlen`` by the way. Only used when constructing
+    CStruct.
+    """
 
 
 class PwnType:
@@ -204,12 +125,33 @@ class PwnType:
     a composite type instance, but if you want to override alignment, e.g., setting a
     type as ``packed``, set it to ``1`` when implementing the class.
     """
+    _cache_: tuple[OSFingerprint, Layout] | dict[OSFingerprint, Layout]
+    """
+    Layout cache for each target (``context.arch`` + ``context.os``). For
+    single context, cache is stored as a tuple; when looking up second
+    context, the cache expands to a ``dict``.
+    """
     _buf: bytearray | None
     _view: memoryview
     _len: int
+    _align: int
+    _ctx: OSFingerprint
 
-    def __init__(self, view: BytesLike | memoryview | None) -> None:
-        self._len = PwnType._calc_size(self)
+    @staticmethod
+    def _get_fingerprint(ctx: OSFingerprint | None) -> OSFingerprint:
+        if ctx is None:
+            return OSFingerprint(context.arch, context.os, context.bits, context.endian)
+        return ctx
+
+    def __init__(
+        self,
+        view: BytesLike | memoryview | None = None,
+        ctx: OSFingerprint | None = None,
+    ) -> None:
+        self._ctx = PwnType._get_fingerprint(ctx)
+        layout = type(self)._get_layout(self._ctx)
+        self._len = layout.size
+        self._align = layout.align
         if view is None:
             self._buf = bytearray(self._len)
             self._view = memoryview(self._buf)
@@ -222,6 +164,18 @@ class PwnType:
             self._view = view.cast('B')
         if len(view) < self._len:
             raise ValueError(f'view is smaller than the struct ({self._len})')
+
+    def _unpack_view(self, size: int | None = None, start: int = 0) -> int:
+        if size is None:
+            size = self._len
+        buf = bytes(self._view[start : start + size])
+        return unpack(buf, size * 8, endianness=self._ctx.endian)
+
+    def _pack_view(self, value: int, size: int | None = None, start: int = 0) -> None:
+        if size is None:
+            size = self._len
+        word = pack(value, size * 8, endianness=self._ctx.endian)
+        self._view[start : start + size] = word
 
     def _copy_from(self, value: Any) -> type[Any] | None:
         """
@@ -244,138 +198,52 @@ class PwnType:
             return type(value)
         return None
 
-    @staticmethod
-    def _calc_align(typ: CType) -> int:
-        """
-        Calculates the required align on C level of ``typ``. For basic C types, the
-        align is basically equal to the size of the type. As for composite types, the
-        align is the max align in members.
-        """
-        if isinstance(typ, BaseCType):
-            return BaseCType.alignof(typ)
-        align_attr = f'_{context.bits}_align_cache_'
-        if hasattr(typ, align_attr):
-            return getattr(typ, align_attr)
-        if issubclass(typ, CStruct):
-            if all(len(field) == 4 for field in typ._fields_):
-                # this is a packed struct
-                align = 1
-            else:
-                align = max(
-                    PwnType._calc_align(f[1][0] if isinstance(f[1], tuple) else f[1])
-                    for f in typ._fields_
-                )
-        elif issubclass(typ, CUnion):
-            align = max(PwnType._calc_align(f[1]) for f in typ._fields_)
-        elif issubclass(typ, CArray):
-            if hasattr(typ, '_align_'):  # here _align_ is type-range
-                align = typ._align_
-            else:
-                align = PwnType._calc_align(typ._type_)
-        elif issubclass(typ, CEnum):
-            align = PwnType._calc_align(typ._size_type_)
-        else:
-            raise NotImplementedError(f'Calc align on {_type(typ)} is not supported')
-        setattr(typ, align_attr, align)
-        return align
+    def _calc_layout(cls, ctx: OSFingerprint) -> Layout: ...
 
-    @staticmethod
-    def _calc_size(typ: CType | PwnType) -> int:
+    @classmethod
+    def _get_layout(cls, ctx: OSFingerprint) -> Layout:
         """
-        Calculate how many bytes does ``typ`` takes. For ``CStruct``, if coder manually
-        set all struct member offsets, it is considered that the struct is packed, or
-        else the struct size will align up. (The default not-packed bahavior.)
+        Returns the layout of the type with current context or given context.
         """
-        if isinstance(typ, BaseCType):
-            return BaseCType.sizeof(typ)
-        if not isinstance(typ, type):
-            typ = type(typ)
-        cache_attr = f'_{context.bits}_size_cache_'
-        if hasattr(typ, cache_attr):
-            return getattr(typ, cache_attr)
-        if issubclass(typ, CStruct):
-            struct_len = 0
-            offset_table_attr = f'_offsets{context.bits}_'
-            offsets: dict[str, int] = {}
-            bitfield_attr = f'_bitfields{context.bits}_'
-            bitfields: dict[str, tuple[int, int]] = {}
+        if ctx is None:
+            ctx = OSFingerprint(context.arch, context.os, context.bits, context.endian)
+        if hasattr(cls, '_cache_'):
+            if isinstance(cls._cache_, tuple) and cls._cache_[0] == ctx:
+                return cls._cache_[1]
+            if isinstance(cls._cache_, dict) and cls._cache_.get(ctx):
+                return cls._cache_[ctx]
 
-            bitstart = 0
-            is64b = context.bits == 64
-            for idx, field in enumerate(typ._fields_):
-                field_t = field[1]
-                bitlen = 0
-                if isinstance(field_t, tuple):
-                    bitlen = field_t[1]
-                    field_t = field_t[0]
-                    max_bitlen = PwnType._calc_size(field_t) * 8
-                    # fmt: off
-                    if bitlen == 0:
-                        raise ValueError('bitlen == 0 is unsupported, '
-                                         'use explicit offset instead')
-                    if not isinstance(field_t, BaseCType):
-                        raise ValueError('Only BaseCType supports bitfield')
-                    if bitlen > max_bitlen or bitlen < 0:
-                        raise ValueError(f"Field '{field[0]}' takes bits"
-                                         f"more than it can hold ({bitlen} bits)")
-                    # fmt: on
+        layout = cls._calc_layout(ctx)
 
-                    if bitstart + bitlen > max_bitlen or len(field) == 4:
-                        # the previous container can't hold current bitfield
-                        # or user set explicit offset
-                        bitstart = 0
-                    bitfields[field[0]] = (bitstart, bitlen)
+        if not hasattr(cls, '_cache_'):
+            cls._cache_ = (ctx, layout)
+        elif isinstance(cls._cache_, tuple):  # we need to expand it
+            old_ctx, old_layout = cls._cache_
+            cls._cache_ = {}
+            cls._cache_[old_ctx] = old_layout
+            cls._cache_[ctx] = layout
+        else:  # isinstance(cls._cache_, dict)
+            cls._cache_[ctx] = layout
 
-                if len(field) == 4:
-                    offset = field[2] if is64b else field[3]
-                elif bitstart and bitlen:
-                    # adjacent bitfields and they are fit in one real field
-                    # bitstart != 0 ensures idx - 1 is accessible
-                    prev_field = typ._fields_[idx - 1][0]
-                    offset = offsets[prev_field]
-                else:  # offset need to be calculated
-                    f_align = PwnType._calc_align(field_t)
-                    # align up struct_len
-                    offset = ((struct_len + f_align - 1) // f_align) * f_align
-                offsets[field[0]] = offset
+        return layout
 
-                if bitlen:
-                    bitstart += bitlen
-                else:
-                    bitstart = 0
-                field_len = PwnType._calc_size(field_t)
-                struct_len = max(struct_len, offset + field_len)
-            setattr(typ, bitfield_attr, bitfields)
-            setattr(typ, offset_table_attr, offsets)
-            align = PwnType._calc_align(typ)
-            size_cache = ((struct_len + align - 1) // align) * align
-        elif issubclass(typ, CArray):
-            if typ._count_ == 0:
-                return 0
-            if hasattr(typ, '_align_'):
-                size_cache = typ._align_ * typ._count_
-            else:
-                size_cache = PwnType._calc_size(typ._type_) * typ._count_
-        elif issubclass(typ, CUnion):
-            max_size = max(PwnType._calc_size(field[1]) for field in typ._fields_)
-            align = PwnType._calc_align(typ)
-            size_cache = ((max_size + align - 1) // align) * align
-        elif issubclass(typ, CEnum):
-            size_cache = PwnType._calc_size(typ._size_type_)
-        else:
-            raise NotImplementedError(f'Calc size on {_type(typ)} is not supported')
-        setattr(typ, cache_attr, size_cache)
-        return size_cache
-
-    @staticmethod
-    def _print_setup(verbose: bool) -> tuple[int, str, str]:
+    @classmethod
+    def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
         """
-        Return ``step``, ``separator`` and ``opening_separator`` with the
-        given verbosity.
+        Calculates the size and offset of the type. Child class should
+        implement this function to calculate the layout of itself.
+
+        Arguments:
+            ctx: ``arch`` and ``os`` when invoking ``_get_layout`` of the
+                 type.
         """
-        if verbose:
-            return 2, '\n', '\n'
-        return 0, ' ', ''
+        raise NotImplementedError
+
+    _print_setup: dict[bool, tuple[int, str, str]] = {
+        True: (2, '\n', '\n'),
+        False: (0, ' ', ''),
+    }
+
 
     @staticmethod
     def _remove_non_verbose_tail(s: TextIOBase, v: bool) -> None:
@@ -540,3 +408,12 @@ class PwnType:
         else:
             return False
         return True
+
+
+class CompositeType(PwnType):
+    """
+    Should be inherited by struct, array and union.
+    """
+
+    _align_: int
+    _variable: bool

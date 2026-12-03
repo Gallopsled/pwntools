@@ -1,6 +1,6 @@
 r"""
 A generic module to construct C data types with pure Python. Downstream data types may
-combine basic types in ``BaseCType`` and ``CArray``, ``CStruct`` and ``CUnion`` in
+combine basic types in ``ScalarType`` and ``CArray``, ``CStruct`` and ``CUnion`` in
 this module to implement basically all C types.
 
 This module provides some features that ``ctypes`` can not:
@@ -75,36 +75,36 @@ Examples:
     ...     X = 4
     ...
     >>> class CToken(CEnum):
-    ...     _size_type_ = BaseCType.uint
+    ...     _size_type_ = ScalarType.uint
     ...     _disp_type_ = Token
     ...
     >>> class CPerm(CFlag):
-    ...     _size_type_ = BaseCType.uchar
+    ...     _size_type_ = ScalarType.uchar
     ...     _disp_type_ = Perm
     ...
     >>> class Name(CCharArray):
     ...     _count_ = 8
     ...
     >>> class Scores(CArray):
-    ...     _type_ = BaseCType.ushort
+    ...     _type_ = ScalarType.ushort
     ...     _count_ = 3
     ...
     >>> Tokens = mk_anonymous_carray(CToken, 2)
     >>> class AutoHeader(CStruct):
     ...     _fields_ = [
-    ...         ('tag', BaseCType.char),
+    ...         ('tag', ScalarType.char),
     ...         ('perm', CPerm),
-    ...         ('cursor', BaseCType.void_p),
+    ...         ('cursor', ScalarType.void_p),
     ...         ('kind', CToken),
     ...         ('name', Name),
     ...     ]
     ...
     >>> class ManualPair(CStruct):
     ...     _fields_ = [
-    ...         ('lo', BaseCType.ushort, 0, 0),
-    ...         ('target', BaseCType.void_p, 2, 2),
-    ...         ('tail', BaseCType.uint, 10, 10),
-    ...         ('extra', BaseCType.uint, 14, 14),
+    ...         ('lo', ScalarType.ushort, 0, 0),
+    ...         ('target', ScalarType.void_p, 2, 2),
+    ...         ('tail', ScalarType.uint, 10, 10),
+    ...         ('extra', ScalarType.uint, 14, 14),
     ...     ]
     ...
     >>> class Payload(CUnion):
@@ -120,7 +120,7 @@ Examples:
     ...         ('payload', Payload),
     ...         ('tokens', Tokens),
     ...         ('perm', CPerm),
-    ...         ('handler', BaseCType.void_p),
+    ...         ('handler', ScalarType.void_p),
     ...     ]
     ...
     >>> pkt = Packet()
@@ -196,7 +196,6 @@ from pwnlib.util.c_primitives.c_array import (
 )
 from pwnlib.util.c_primitives.c_base import (
     ArrayItemT,
-    BaseCType,
     BitFieldCType,
     BytesLike,
     CompCType,
@@ -205,26 +204,51 @@ from pwnlib.util.c_primitives.c_base import (
     _type,
 )
 from pwnlib.util.c_primitives.c_enum import CEnum, CFlag
+from pwnlib.util.c_primitives.c_scalar import (
+    CBool,
+    CChar,
+    CDouble,
+    CFloat,
+    CInt,
+    CLong,
+    CLongLong,
+    CShort,
+    CVoidP,
+    CWCharT,
+    ScalarType,
+    mk_named_scalar,
+)
 from pwnlib.util.c_primitives.c_struct import CStruct, mk_anonymous_cstruct
 from pwnlib.util.c_primitives.c_union import CUnion, mk_anonymous_cunion
 
 __all__ = [
     'ArrayItemT',
-    'BaseCType',
     'BitFieldCType',
     'BytesLike',
     'CArray',
+    'CBool',
+    'CChar',
     'CCharArray',
+    'CDouble',
     'CEnum',
     'CFlag',
+    'CFloat',
+    'CInt',
+    'CLong',
+    'CLongLong',
+    'CShort',
     'CStruct',
     'CUnion',
+    'CVoidP',
+    'CWCharT',
     'CompCType',
     'CompCValue',
     'PwnType',
+    'ScalarType',
     '_type',
     'mk_anonymous_carray',
     'mk_anonymous_cchararray',
     'mk_anonymous_cstruct',
     'mk_anonymous_cunion',
+    'mk_named_scalar',
 ]
