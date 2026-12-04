@@ -63,6 +63,7 @@ Examples:
 
     >>> from pwnlib.util.c_primitives import *
     >>> from enum import IntEnum, IntFlag
+    >>> from pwnlib.context import context
     >>> context.clear(arch='amd64')
     >>> class Token(IntEnum):
     ...     NONE = 0
@@ -100,6 +101,7 @@ Examples:
     ...     ]
     ...
     >>> class ManualPair(CStruct):
+    ...     # force offset, but not packed
     ...     _fields_ = [
     ...         ('lo', ScalarType.ushort, 0, 0),
     ...         ('target', ScalarType.void_p, 2, 2),
@@ -127,9 +129,9 @@ Examples:
     >>> pkt.payload.pair.offsetof('tail')
     10
     >>> len(pkt.payload)
-    18
+    24
     >>> len(pkt)
-    72
+    80
     >>> pkt.header.tag = b'M'
     >>> pkt.header.perm = Perm.R
     >>> pkt.header.cursor = 0x1122334455667788
@@ -146,7 +148,7 @@ Examples:
     >>> pkt
     {
       +0x0  header = {
-        +0x0  tag = 0x4d,
+        +0x0  tag = 0x4d 'M',
         +0x1  perm = 0x1 <Perm.R: 1>,
         +0x8  cursor = 0x214e575055667788,
         +0x10 kind = 0x2 <Token.WRITE: 2>,
@@ -155,7 +157,7 @@ Examples:
       +0x20 payload = {
         raw = <
           ef be 47 46 45 44 43 42 41 40 50 41 44 21 00 00  |..GFEDCBA@PAD!..|
-          00 00                                            |..|
+          00 00 00 00 00 00 00 00                          |........|
         >,
         scores = [
           [0] = 0xbeef,
@@ -169,15 +171,15 @@ Examples:
           +0xe extra = 0x0,
         },
       },
-      +0x34 tokens = [
+      +0x38 tokens = [
         [0] = 0x1 <Token.READ: 1>,
         [1] = 0x99,
       ],
-      +0x3c perm = 0x4 <Perm.X: 4>,
-      +0x40 handler = 0x7f0643fa3f60,
+      +0x40 perm = 0x4 <Perm.X: 4>,
+      +0x48 handler = 0x7f0643fa3f60,
     }
     >>> print(pkt)
-    {{0x4d, 0x1 <Perm.R>, 0x214e575055667788, 0x2 <Token.WRITE>, <70 61 79 6c 6f 61 64 21>}, {<ef be 47 46 45 44 43 42 41 40 50 41 44 21 00 00 00 00>, [0xbeef, 0x4647, 0x4445], {0xbeef, 0x4041424344454647, 0x21444150, 0x0}}, [0x1 <Token.READ>, 0x99], 0x4 <Perm.X>, 0x7f0643fa3f60}
+    {{'M', 0x1 <Perm.R>, 0x214e575055667788, 0x2 <Token.WRITE>, <70 61 79 6c 6f 61 64 21>}, {<ef be 47 46 45 44 43 42 41 40 50 41 44 21 00 00 00 00 00 00 00 00 00 00>, [0xbeef, 0x4647, 0x4445], {0xbeef, 0x4041424344454647, 0x21444150, 0x0}}, [0x1 <Token.READ>, 0x99], 0x4 <Perm.X>, 0x7f0643fa3f60}
     >>> pkt.header = b' ' * 0x100
     Traceback (most recent call last):
     ...
@@ -185,7 +187,7 @@ Examples:
     >>> newscore = Scores()
     >>> pkt.payload['scores'] = newscore
     >>> print(pkt.payload.raw)
-    <00 00 00 00 00 00 43 42 41 40 50 41 44 21 00 00 00 00>
+    <00 00 00 00 00 00 43 42 41 40 50 41 44 21 00 00 00 00 00 00 00 00 00 00>
 """
 
 from pwnlib.util.c_primitives.c_array import (
@@ -195,11 +197,10 @@ from pwnlib.util.c_primitives.c_array import (
     mk_anonymous_cchararray,
 )
 from pwnlib.util.c_primitives.c_base import (
-    ArrayItemT,
-    BitFieldCType,
+    CArrayItemT,
+    BitFieldType,
     BytesLike,
-    CompCType,
-    CompCValue,
+    PwnValue,
     PwnType,
     _type,
 )
@@ -222,10 +223,10 @@ from pwnlib.util.c_primitives.c_struct import CStruct, mk_anonymous_cstruct
 from pwnlib.util.c_primitives.c_union import CUnion, mk_anonymous_cunion
 
 __all__ = [
-    'ArrayItemT',
-    'BitFieldCType',
+    'BitFieldType',
     'BytesLike',
     'CArray',
+    'CArrayItemT',
     'CBool',
     'CChar',
     'CCharArray',
@@ -241,9 +242,8 @@ __all__ = [
     'CUnion',
     'CVoidP',
     'CWCharT',
-    'CompCType',
-    'CompCValue',
     'PwnType',
+    'PwnValue',
     'ScalarType',
     '_type',
     'mk_anonymous_carray',

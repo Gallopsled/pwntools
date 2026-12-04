@@ -4,17 +4,17 @@ from typing import Any, Generic, overload
 
 from pwnlib.util.c_primitives.c_base import (
     BytesLike,
-    CType,
+    PwnType,
     Layout,
     OSFingerprint,
-    PwnType,
+    PwnValue,
     _type,
 )
 from pwnlib.util.c_primitives.c_scalar import ScalarType
 from pwnlib.util.packing import pack, unpack
 
 
-class CEnum(PwnType):
+class CEnum(PwnValue):
     r"""
     Base type of a C enum. This can be used to beautify struct output.
 
@@ -46,7 +46,7 @@ class CEnum(PwnType):
         True
     """
 
-    _size_type_: CType
+    _size_type_: PwnType
     """
     Defines how many bytes this enum takes.
     """
@@ -61,6 +61,9 @@ class CEnum(PwnType):
             msg = 'CEnum subclass must define _size_type_ and _disp_type_'
             raise NotImplementedError(msg)
         super().__init__(view, ctx)
+
+    def _get_self(self) -> Any:
+        return self._unpack_view()
 
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
@@ -95,7 +98,7 @@ class CEnum(PwnType):
         return super().__eq__(value)
 
     def _print_to_stream(self, s: TextIOBase, v: bool, _: int) -> None:
-        _, separator, _ = PwnType._print_setup[v]
+        _, separator, _ = PwnValue._print_setup[v]
         val = int(self)
         try:
             member = self._disp_type_(val)
@@ -141,7 +144,7 @@ class CFlag(CEnum):
         '02'
     """
 
-    _size_type_: CType
+    _size_type_: PwnType
     """
     Defines how many bytes this flag takes.
     """
@@ -152,7 +155,7 @@ class CFlag(CEnum):
     """
 
     def _print_to_stream(self, s: TextIOBase, v: bool, _: int) -> None:
-        _, separator, _ = PwnType._print_setup[v]
+        _, separator, _ = PwnValue._print_setup[v]
         val = int(self)
         try:
             member = self._disp_type_(val)

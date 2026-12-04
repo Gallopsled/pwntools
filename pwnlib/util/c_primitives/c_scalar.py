@@ -2,11 +2,17 @@ import struct
 from io import TextIOBase
 from typing import Any
 
-from pwnlib.util.c_primitives.c_base import BytesLike, Layout, OSFingerprint, PwnType
+from pwnlib.util.c_primitives.c_base import (
+    BytesLike,
+    Layout,
+    OSFingerprint,
+    PwnType,
+    PwnValue,
+)
 from pwnlib.util.packing import unpack
 
 
-class CInt(PwnType):
+class CInt(PwnValue):
     _bitstart: int | None
     _bitmask: int | None
 
@@ -33,6 +39,13 @@ class CInt(PwnType):
             self._bitstart = None
             self._bitmask = None
 
+    def _get_self(self) -> int:
+        word = self._unpack_view()
+        if self._bitstart is not None:
+            word &= self._bitmask
+            word >>= self._bitstart
+        return word
+
     def _copy_from(self, value: Any) -> type[Any] | None:
         if isinstance(value, int):
             if self._bitstart is None:
@@ -55,7 +68,7 @@ class CInt(PwnType):
         return Layout(4, 4)
 
     def _print_to_stream(self, s: TextIOBase, v: bool, _: int) -> None:
-        _, sep, _ = PwnType._print_setup[v]
+        _, sep, _ = PwnValue._print_setup[v]
         word = self._unpack_view()
         if self._bitstart is not None:
             word &= self._bitmask
@@ -85,11 +98,11 @@ class CChar(CInt):
         if self._bitstart is not None:
             self._print_to_stream(s, v, indent)
 
-        _, sep, _ = PwnType._print_setup[v]
+        _, sep, _ = PwnValue._print_setup[v]
         if v:
             s.write(hex(self._unpack_view()))
             s.write(' ')
-        s.write(str(bytes(self._view[: self._len]))[1:])  # strips 'b'
+        s.write(repr(bytes(self._view[: self._len]))[1:])  # strips 'b'
         s.write(',')
         s.write(sep)
 
@@ -105,7 +118,7 @@ class CBool(CInt):
         return Layout(1, 1)
 
     def _print_to_stream(self, s: TextIOBase, v: bool, _: int) -> None:
-        _, sep, _ = PwnType._print_setup[v]
+        _, sep, _ = PwnValue._print_setup[v]
         word = self._unpack_view()
         if self._bitstart is not None:
             word &= self._bitmask
@@ -151,7 +164,7 @@ class CWCharT(CInt):
         return Layout(4, 4)  # Linux use UCS-4
 
 
-class CFloat(PwnType):
+class CFloat(PwnValue):
     _desc_fmt_: str = 'f'
     _format: str
 
@@ -166,6 +179,9 @@ class CFloat(PwnType):
         else:
             self._format = f'>{self._desc_fmt_}'
 
+    def _get_self(self) -> float:
+        return struct.unpack(self._format, self._view[: self._len])[0]
+
     def _copy_from(self, value: Any) -> type[Any] | None:
         if isinstance(value, int):
             value = float(value)
@@ -178,8 +194,8 @@ class CFloat(PwnType):
         return Layout(4, 4)
 
     def _print_to_stream(self, s: TextIOBase, v: bool, _: int) -> None:
-        _, sep, _ = PwnType._print_setup[v]
-        s.write(str(struct.unpack(self._format, self._view[: self._len])))
+        _, sep, _ = PwnValue._print_setup[v]
+        s.write(str(struct.unpack(self._format, self._view[: self._len])[0]))
         s.write(',')
         s.write(sep)
 
@@ -194,7 +210,7 @@ class CDouble(CFloat):
         return Layout(8, 8)
 
 
-def mk_named_scalar(name: str, parent: type) -> type:
+def mk_named_scalar(name: str, parent: PwnType) -> PwnType:
     return type(name, (parent,), {})
 
 
