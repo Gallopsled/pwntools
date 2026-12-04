@@ -3,22 +3,21 @@ from io import TextIOBase
 from typing import Any, Generic, overload
 
 from pwnlib.util.c_primitives.c_base import (
-    ArrayItemT,
+    CArrayItemT,
     BytesLike,
-    CompCValue,
-    CompositeType,
-    CType,
+    PwnType,
     Layout,
     OSFingerprint,
-    PwnType,
+    PwnValue,
     _align_up,
     _type,
 )
+from pwnlib.util.c_primitives.c_composite import CompositeType
 from pwnlib.util.c_primitives.c_scalar import ScalarType
 from pwnlib.util.packing import unpack
 
 
-class CArray(CompositeType, Generic[ArrayItemT]):
+class CArray(CompositeType, Generic[CArrayItemT]):
     r"""
     A generic array to implement statments like ``int arr[3];`` in C. An array can be
     accessed with ``int`` subscript. ``slice`` is used to access underlying memory view
@@ -129,7 +128,7 @@ class CArray(CompositeType, Generic[ArrayItemT]):
         BufferError: Zero-length array has no writable memory
     """
 
-    _type_: CType
+    _type_: PwnType
     """
     The type of elements in array.
     """
@@ -153,7 +152,7 @@ class CArray(CompositeType, Generic[ArrayItemT]):
     How many elements does the CArray contains. This may be variable as
     ``_count_`` may be set to ``0`` to indicate a variable array.
     """
-    _components: list[PwnType]
+    _components: list[PwnValue]
 
     def __init__(
         self,
@@ -168,7 +167,7 @@ class CArray(CompositeType, Generic[ArrayItemT]):
                 raise BufferError('Allocating zero-length array')
             if len(self._view) == 0:
                 raise BufferError('Zero-length array has no writable memory')
-        self._variable = self._len == 0
+        self._variable = type(self)._get_layout(self._ctx).size == 0
 
         layout = type(self)._type_._get_layout(self._ctx)
         self._int_size = layout.size
@@ -196,9 +195,9 @@ class CArray(CompositeType, Generic[ArrayItemT]):
     def __getitem__(self, key: slice) -> bytes: ...
 
     @overload
-    def __getitem__(self, key: int) -> ArrayItemT: ...
+    def __getitem__(self, key: int) -> CArrayItemT: ...
 
-    def __getitem__(self, key: Any) -> bytes | CompCValue:
+    def __getitem__(self, key: Any) -> CArrayItemT:
         b = self._get_slice(key)
         if b is not None:
             return b
@@ -215,7 +214,7 @@ class CArray(CompositeType, Generic[ArrayItemT]):
     def __setitem__(self, key: slice, value: BytesLike) -> None: ...
 
     @overload
-    def __setitem__(self, key: int, value: BytesLike | CompCValue) -> None: ...
+    def __setitem__(self, key: int, value: Any) -> None: ...
 
     def __setitem__(self, key: Any, value: Any) -> None:
         if self._set_slice(key, value):
@@ -235,13 +234,11 @@ class CArray(CompositeType, Generic[ArrayItemT]):
 
         raise ValueError(f"Can not access array with '{_type(key)}' subscript")
 
-    def __iter__(self: CArray[ArrayItemT]) -> Iterator[ArrayItemT]: ...
-
-    def __iter__(self) -> Iterator[CompCValue]:
+    def __iter__(self) -> Iterator[CArrayItemT]:
         return iter(self._components)
 
     def _print_to_stream(self, s: TextIOBase, v: bool, indent: int) -> None:
-        step, separator, opening_separator = PwnType._print_setup[v]
+        step, separator, opening_separator = PwnValue._print_setup[v]
         s.write('[')
         s.write(opening_separator)
         indent += step
@@ -260,7 +257,7 @@ class CArray(CompositeType, Generic[ArrayItemT]):
                 )
                 s.write(f'{unpacked:#x},')
                 s.write(separator)
-        PwnType._remove_non_verbose_tail(s, v)
+        PwnValue._remove_non_verbose_tail(s, v)
         indent -= step
         s.write(' ' * indent)
         s.write('],')
@@ -276,7 +273,7 @@ class CCharArray(CArray[int]):
     _type_ = ScalarType.char
 
     def _print_to_stream(self, s: TextIOBase, v: bool, indent: int) -> None:
-        step, separator, opening_separator = PwnType._print_setup[v]
+        step, separator, opening_separator = PwnValue._print_setup[v]
         s.write('<')
         if not v:
             s.write(bytes(self._view).hex(' '))
@@ -304,10 +301,10 @@ class CCharArray(CArray[int]):
 
 
 def mk_anonymous_carray(
-    elem_type: CType,
+    elem_type: PwnType,
     count: int,
     align: int = 0,
-) -> type[CArray[CompCValue]]:
+) -> type[CArray]:
     """
     Factory function to generate an anonymous ``CArray``.
 

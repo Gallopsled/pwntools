@@ -9,12 +9,10 @@ from dataclasses import dataclass
 from pwnlib.context import context
 from pwnlib.util.packing import _need_bytes, pack, unpack
 
-CompCType: TypeAlias = type['PwnType']
-CType: TypeAlias = CompCType
-BitFieldCType: TypeAlias = 'CType | tuple[CType, int]'
-CompCValue: TypeAlias = 'int | PwnType'
 BytesLike: TypeAlias = str | bytes | bytearray
-ArrayItemT = TypeVar('ArrayItemT', bound='CompCValue')
+PwnType: TypeAlias = type['PwnValue']
+BitFieldType: TypeAlias = 'PwnType | tuple[PwnType, int]'
+CArrayItemT = TypeVar('CArrayItemT', bound='PwnValue')
 
 
 def _type(o: Any) -> str:
@@ -63,7 +61,7 @@ class OSFingerprint:
     endian: str
 
 
-@dataclass(repr=False, match_args=False, slots=True)
+@dataclass(match_args=False, slots=True)
 class Layout:
     size: int
     """
@@ -81,7 +79,7 @@ class Layout:
     """
 
 
-class PwnType:
+class PwnValue:
     """
     The base type of composite C types. DO NOT inherit this class when implementing
     a specific C type. Use specific class down below.
@@ -148,7 +146,7 @@ class PwnType:
         view: BytesLike | memoryview | None = None,
         ctx: OSFingerprint | None = None,
     ) -> None:
-        self._ctx = PwnType._get_fingerprint(ctx)
+        self._ctx = PwnValue._get_fingerprint(ctx)
         layout = type(self)._get_layout(self._ctx)
         self._len = layout.size
         self._align = layout.align
@@ -164,6 +162,9 @@ class PwnType:
             self._view = view.cast('B')
         if len(view) < self._len:
             raise ValueError(f'view is smaller than the struct ({self._len})')
+
+    def _get_self(self) -> Any:
+        raise NotImplementedError
 
     def _unpack_view(self, size: int | None = None, start: int = 0) -> int:
         if size is None:
@@ -197,8 +198,6 @@ class PwnType:
         else:
             return type(value)
         return None
-
-    def _calc_layout(cls, ctx: OSFingerprint) -> Layout: ...
 
     @classmethod
     def _get_layout(cls, ctx: OSFingerprint) -> Layout:
@@ -291,7 +290,7 @@ class PwnType:
     def __eq__(self, value: object, /) -> bool:
         if isinstance(value, (str, bytes, bytearray)):
             return self._view == _need_bytes(value)
-        if not isinstance(value, PwnType) or type(self) is not type(value):
+        if not isinstance(value, PwnValue) or type(self) is not type(value):
             return False
         return self._view == value._view
 
@@ -337,16 +336,16 @@ class PwnType:
         A helper method to allow user to get object's underlying memory with ``slice``.
 
         Arguments:
-            subscript: The key within ``[]`` when user tries to access ``PwnType``
+            subscript: The key within ``[]`` when user tries to access ``PwnValue``
                        instance.
 
         Returns:
-            A ``bytes`` object if user is accessing ``PwnType`` with ``slice``, or else
+            A ``bytes`` object if user is accessing ``PwnValue`` with ``slice``, or else
             the ``None``.
 
         Raises:
-            IndexError: See :func:`pwnlib.util.c_primitives.PwnType._normalize_slice`.
-            ValueError: See :func:`pwnlib.util.c_primitives.PwnType._normalize_slice`.
+            IndexError: See :func:`pwnlib.util.c_primitives.PwnValue._normalize_slice`.
+            ValueError: See :func:`pwnlib.util.c_primitives.PwnValue._normalize_slice`.
         """
         if isinstance(subscript, slice):
             return bytes(self._view[self._normalize_slice(subscript)])
@@ -358,15 +357,15 @@ class PwnType:
         and a buffer.
 
         Arguments:
-            subscript: The key within ``[]`` when user tries to access ``PwnType``
+            subscript: The key within ``[]`` when user tries to access ``PwnValue``
                        instance.
 
         Returns:
             Whether the underlying memory view is set with ``value`` successfully.
 
         Raises:
-            IndexError: See :func:`pwnlib.util.c_primitives.PwnType._normalize_slice`.
-            ValueError: See :func:`pwnlib.util.c_primitives.PwnType._normalize_slice`.
+            IndexError: See :func:`pwnlib.util.c_primitives.PwnValue._normalize_slice`.
+            ValueError: See :func:`pwnlib.util.c_primitives.PwnValue._normalize_slice`.
                         Setting memory view with ``value`` which is incompatible with
                         ``bytes``, or ``value`` is larger than memory view.
         """
@@ -408,12 +407,3 @@ class PwnType:
         else:
             return False
         return True
-
-
-class CompositeType(PwnType):
-    """
-    Should be inherited by struct, array and union.
-    """
-
-    _align_: int
-    _variable: bool

@@ -5,18 +5,17 @@ from typing import Any, overload
 from pwnlib.context import context
 from pwnlib.util.c_primitives.c_array import CArray
 from pwnlib.util.c_primitives.c_base import (
-    BitFieldCType,
+    BitFieldType,
     BytesLike,
-    CompCValue,
-    CompositeType,
-    CType,
+    PwnType,
     Layout,
     OSFingerprint,
-    PwnType,
+    PwnValue,
     _align_up,
     _type,
 )
-from pwnlib.util.c_primitives.c_scalar import ScalarType
+from pwnlib.util.c_primitives.c_composite import CompositeType
+from pwnlib.util.c_primitives.c_scalar import CInt, ScalarType
 from pwnlib.util.packing import unpack
 
 
@@ -52,7 +51,7 @@ class CStruct(CompositeType):
         >>> cstr
         {
           +0x0 size = 0x12345678,
-          +0x3 flag = 0x12,
+          +0x3 flag = 0x12 '\x12',
           +0x8 string = 0x7f9843040440,
         }
         >>> bytes(cstr)
@@ -60,7 +59,7 @@ class CStruct(CompositeType):
         >>> len(cstr)
         16
         >>> print(cstr)
-        {0x12345678, 0x12, 0x7f9843040440}
+        {0x12345678, '\x12', 0x7f9843040440}
         >>> cstr2 = CString(memoryview(b'xV4\x12\x00\x00\x00\x00@\x04\x04C\x98\x7f\x00\x00'))
         >>> cstr == cstr2
         True
@@ -93,20 +92,20 @@ class CStruct(CompositeType):
 
         >>> class StructA(CStruct):
         ...     _fields_ = [
-        ...         ('f1', ScalarType.int @ 3),
-        ...         ('f2', ScalarType.int @ 5),
-        ...         ('f3', ScalarType.int @ 24, 4, 4),
+        ...         ('f1', (ScalarType.int, 3)),
+        ...         ('f2', (ScalarType.int, 5)),
+        ...         ('f3', (ScalarType.int, 24), 4, 4),
         ...         ('f4', ScalarType.char, 7, 7),
-        ...         ('f5', ScalarType.uint @ 20),
+        ...         ('f5', (ScalarType.uint, 20)),
         ...         ('f6', ScalarType.byte),
-        ...         ('f7', ScalarType.uint @ 10),
+        ...         ('f7', (ScalarType.uint, 10)),
         ...     ]
         ...
         >>> class StructB(CStruct):
         ...     _fields_ = [
-        ...         ('fa', ScalarType.int @ 25),
-        ...         ('fb', ScalarType.ulonglong @ 32),
-        ...         ('fc', ScalarType.ulonglong @ 48),
+        ...         ('fa', (ScalarType.int, 25)),
+        ...         ('fb', (ScalarType.ulonglong, 32)),
+        ...         ('fc', (ScalarType.ulonglong, 48)),
         ...     ]
         ...
         >>> a = StructA()
@@ -137,26 +136,30 @@ class CStruct(CompositeType):
         b'\x00\x00\x00\x00\x00\x00\x00\x00'
         >>> b.offsetof('fa') == b.offsetof('fb') == 0 and b.offsetof('fc') == 8
         True
-        >>> mk_anonymous_cstruct([('x', ScalarType.uchar @ 9)])()
+        >>> mk_anonymous_cstruct([('x', (ScalarType.uchar, 9))])()
         Traceback (most recent call last):
         ...
         ValueError: Field 'x' takes bitsmore than it can hold (9 bits)
         >>> mk_anonymous_cstruct([('x', (mk_anonymous_carray(ScalarType.int, 1), 1))])()
         Traceback (most recent call last):
         ...
-        ValueError: Only ScalarType supports bitfield
-        >>> mk_anonymous_cstruct([('x', ScalarType.uchar @ 0)])()
+        ValueError: Only integer type supports bitfield
+        >>> mk_anonymous_cstruct([('x', (ScalarType.uchar, 0))])()
         Traceback (most recent call last):
         ...
-        ValueError: bitlen == 0 is unsupported, use explicit offset instead
-        >>> bad_value = mk_anonymous_cstruct([('x', ScalarType.uchar @ 3)])()
+        ValueError: Only anonymous field ('') with bitlen == 0 is allowed to place a new field
+        >>> mk_anonymous_cstruct([('', (ScalarType.uchar, 0))])()
+        Traceback (most recent call last):
+        ...
+        ValueError: No effective field in the struct
+        >>> bad_value = mk_anonymous_cstruct([('x', (ScalarType.uchar, 3))])()
         >>> bad_value.x = 8
         Traceback (most recent call last):
         ...
-        ValueError: value can not fit in bitfield 'x'
+        ValueError: value=8 is out of [0, 7]
     """
 
-    _fields_: list[tuple[str, BitFieldCType] | tuple[str, BitFieldCType, int, int]]
+    _fields_: list[tuple[str, BitFieldType] | tuple[str, BitFieldType, int, int]]
     """
     A ``list`` of struct members. If the struct is not packed, and you would like to
     calculate offsets automatically, then fill out members with 2-element tuples,
@@ -169,7 +172,7 @@ class CStruct(CompositeType):
     To support bitfield in C, the second element, member type, can be a tuple consisting
     of a :class:`pwnlib.util.c_primitives.ScalarType` and an ``int`` to indicate how
     many bits the member takes. Alternatively, you can use ``@`` on a ``ScalarType`` to
-    simplify bitfield representation like ``ScalarType.int @ 24``.
+    simplify bitfield representation like ``(ScalarType.int, 24)``.
 
     .. note::
         Bitfield size is inconsistent with compilers, e.g. ``int : 24``, which should
@@ -180,7 +183,7 @@ class CStruct(CompositeType):
 
     Please refer to :class:`pwnlib.util.c_primitives.CStruct` for examples.
     """
-    _components: OrderedDict[str, CompCValue]
+    _components: OrderedDict[str, PwnValue]
     _len: int
     _offsets32_: dict[str, int]
     """
@@ -225,15 +228,29 @@ class CStruct(CompositeType):
         self._int_offsets = type(self)._get_layout(ctx).offsets
         self._components = OrderedDict()
         for field in self._fields_:
+            name = field[0]
             field_t = field[1]
-            off = self._int_offsets[field[0]]
+            off = self._int_offsets[name]
+            bitstart = None
+            bitlen = None
             if isinstance(field_t, tuple):  # bitfield
                 field_t = field_t[0]
+                off, bitstart, bitlen = off
             size = field_t._get_layout(self._ctx).size
             if issubclass(field_t, CArray) and size == 0:
-                self._components[field[0]] = field_t(self._view[off:])
+                self._components[name] = field_t(self._view[off:], self._ctx)
+            elif bitstart is not None:
+                self._components[name] = field_t(
+                    self._view[off : off + size],
+                    self._ctx,
+                    bitstart,
+                    bitlen,
+                )
             else:
-                self._components[field[0]] = field_t(self._view[off : off + size])
+                self._components[name] = field_t(
+                    self._view[off : off + size],
+                    self._ctx,
+                )
 
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
@@ -259,17 +276,21 @@ class CStruct(CompositeType):
 
             elif isinstance(field_t, tuple):
                 # bitfield
-                field_t = field_t[0]
                 bitlen = field_t[1]
+                field_t = field_t[0]
                 layout = field_t._get_layout(ctx)
                 int_align = min(layout.align, max_align)
                 max_bitlen = layout.size * 8
                 # fmt: off
                 if bitlen == 0:
+                    if field[0]:
+                        raise ValueError("Only anonymous field ('') with "
+                                         "bitlen == 0 is allowed to place a "
+                                         "new field")
                     bitstart = 0
                     continue
-                if not isinstance(field_t, ScalarType):
-                    raise ValueError('Only ScalarType supports bitfield')
+                if not issubclass(field_t, CInt):
+                    raise ValueError('Only integer type supports bitfield')
                 if bitlen > max_bitlen or bitlen < 0:
                     raise ValueError(f"Field '{field[0]}' takes bits"
                                      f"more than it can hold ({bitlen} bits)")
@@ -282,6 +303,8 @@ class CStruct(CompositeType):
 
                 if len(field) == 4:
                     offset = field[2] if is64b else field[3]
+                    # explicit alignment, don't re-align when updating size
+                    int_align = 1
                 elif bitstart and bitlen:
                     # adjacent bitfields and they are fit in one real field
                     # bitstart != 0 ensures idx - 1 is accessible
@@ -289,13 +312,16 @@ class CStruct(CompositeType):
                     offset = offsets[prev_field][0]
                 else:
                     offset = _align_up(size, int_align)
-                offsets[field[0]] = (offset, bitstart, bitlen)
+                if field[0]:  # skip recording if it's anonymous
+                    offsets[field[0]] = (offset, bitstart, bitlen)
                 bitstart += bitlen
 
             # struct { long x:4; int y:8; } may lead to size decrease
-            size = max(size, _align_up(offset + layout.size, layout.align))
+            size = max(size, _align_up(offset + layout.size, int_align))
             struct_align = max(struct_align, layout.align)
 
+        if struct_align == 0:
+            raise ValueError('No effective field in the struct')
         align = min(struct_align, max_align)
         return Layout(_align_up(size, align), align, offsets)
 
@@ -324,8 +350,7 @@ class CStruct(CompositeType):
 
     def __setattr__(self, name: str, value: Any, /) -> None:
         if '_components' not in self.__dict__ or name not in self._components:
-            object.__setattr__(self, name, value)
-            return
+            return object.__setattr__(self, name, value)
         rhs = self._components[name]
         if isinstance(rhs, int):
             if isinstance(value, int) and (bit_pair := self._int_bitfields.get(name)):
@@ -342,26 +367,23 @@ class CStruct(CompositeType):
 
             if not self._set_int_from(self._int_offsets[name], rhs, value):
                 raise ValueError(f"Can't set {_type(self)}.{name} with {_type(value)}")
-        else:  # isinstance(rhs, PwnType)
+        else:  # isinstance(rhs, PwnValue)
             typ = rhs._copy_from(value)
             if typ is not None:
                 raise ValueError(f"Can't set {_type(self)}.{name} with {_type(typ)}")
 
-    def __getattr__(self, name: str) -> CompCValue:
+    def __getattr__(self, name: str) -> PwnValue:
         if '_components' not in self.__dict__ or name not in self._components:
             raise AttributeError(f"'{_type(self)}' object has no attribute '{name}'")
-        rhs = self._components[name]
-        if isinstance(rhs, int):
-            return self._get_int(name)
-        return self._components[name]  # PwnType
+        return self._components[name]._get_self()  # PwnValue
 
     @overload
     def __getitem__(self, key: slice) -> bytes: ...
 
     @overload
-    def __getitem__(self, key: str) -> CompCValue: ...
+    def __getitem__(self, key: str) -> PwnValue: ...
 
-    def __getitem__(self, key: Any) -> bytes | CompCValue:
+    def __getitem__(self, key: Any) -> Any:
         b = self._get_slice(key)
         if b is not None:
             return b
@@ -374,7 +396,7 @@ class CStruct(CompositeType):
     def __setitem__(self, key: slice, value: BytesLike) -> None: ...
 
     @overload
-    def __setitem__(self, key: str, value: BytesLike | CompCValue) -> None: ...
+    def __setitem__(self, key: str, value: PwnValue) -> None: ...
 
     def __setitem__(self, key: Any, value: Any) -> None:
         if self._set_slice(key, value):
@@ -401,7 +423,11 @@ class CStruct(CompositeType):
         """
         if field_name not in self._components:
             raise ValueError(f"'{field_name}' is not exist in '{_type(self)}'")
-        return self._int_offsets[field_name]
+        off = self._int_offsets[field_name]
+        if isinstance(off, int):
+            return off
+        # isinstance(off, tuple[int, int, int])
+        return off[0]
 
     def struntil(self, field_name: str) -> bytes:
         """
@@ -422,7 +448,7 @@ class CStruct(CompositeType):
         return bytes(self._view[: self._int_offsets[field_name]])
 
     def _print_to_stream(self, s: TextIOBase, v: bool, indent: int) -> None:
-        step, separator, opening_separator = PwnType._print_setup[v]
+        step, separator, opening_separator = PwnValue._print_setup[v]
         # use max offset as width
         w = max(len(hex(off)) for off in self._int_offsets.values()) + 1
         s.write('{')
@@ -433,13 +459,13 @@ class CStruct(CompositeType):
             s.write(' ' * indent)
             if v:
                 s.write(f'{off:<+#{w}x} {field} = ')
-            if isinstance(value, PwnType):
+            if isinstance(value, PwnValue):
                 value._print_to_stream(s, v, indent)
             else:  # isinstance(value[0], int)
                 unpacked = self._get_int(field)
                 s.write(f'{unpacked:#x},')
                 s.write(separator)
-        PwnType._remove_non_verbose_tail(s, v)
+        PwnValue._remove_non_verbose_tail(s, v)
         indent -= step
         s.write(' ' * indent)
         s.write('},')
@@ -447,7 +473,7 @@ class CStruct(CompositeType):
 
 
 def mk_anonymous_cstruct(
-    fields: list[tuple[str, CType] | tuple[str, CType, int, int]],
+    fields: list[tuple[str, PwnType] | tuple[str, PwnType, int, int]],
 ) -> type[CStruct]:
     """
     Factory function to generate an anonymous ``CStruct``.
