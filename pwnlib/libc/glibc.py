@@ -1,10 +1,30 @@
 """
 Some glibc related convenient functions.
+
+For convenience, :class:`pwnlib.filepointer.FileStructure`,
+:class:`pwnlib.filepointer.IO_flags`, and :class:`pwnlib.filepointer.IO_flags2`
+are also re-exported under this module:
+
+>>> glibc.FileStructure is FileStructure
+True
+>>> glibc.IO_flags is IO_flags
+True
+>>> glibc.IO_flags2 is IO_flags2
+True
+>>> with context.local():
+...     context.clear(arch='amd64')
+...     len(glibc.FileStructure())
+224
 """
 from __future__ import annotations
 from enum import IntEnum
 
 from pwnlib.context import context
+from pwnlib.filepointer import (  # noqa: F401
+    FileStructure as FileStructure,
+    IO_flags as IO_flags,
+    IO_flags2 as IO_flags2,
+)
 from pwnlib.util.fiddling import ror, rol
 from pwnlib.util.packing import flat, unpack, unpack_many, _need_bytes
 
