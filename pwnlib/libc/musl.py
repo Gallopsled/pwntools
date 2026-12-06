@@ -162,9 +162,16 @@ class FileStructure(_FileStructureBase):
     Unlike glibc's ``_IO_FILE_plus`` (which dispatches I/O through a separate
     ``vtable``), musl embeds the ``read``, ``write``, ``seek``, and ``close``
     function pointers directly in ``struct _IO_FILE``. Layout and alignment
-    match musl's ``src/internal/stdio_impl.h`` across 64-bit LP64, 32-bit
-    ``i386`` (4-byte ``off_t`` alignment), and 32-bit 8-byte-aligned ABIs
-    (such as ``arm``, ``mips``, ``powerpc``, and ``riscv32``).
+    match musl's ``src/internal/stdio_impl.h`` across 64-bit LP64 (232 bytes),
+    32-bit ``i386`` (136 bytes, 4-byte ``off_t`` alignment), and 32-bit
+    8-byte-aligned ABIs such as ``arm``, ``mips``, ``powerpc``, and ``riscv32``
+    (144 bytes). Use ``len(fs)`` to obtain the structure size for the active
+    ``context.arch``.
+
+    Assigning an ``int`` to ``flags`` decodes musl ``F_*`` bits via
+    :class:`IO_flags` bitfields, while assigning ``bytes`` stores raw bytes
+    directly across the ``flags`` slot (up to ``context.bytes`` bytes);
+    assigning an ``int`` again restores bitfield attribute access.
 
     Arguments:
         lock(int): Initial value for the ``lock`` member. Defaults to ``-1``,
@@ -335,7 +342,7 @@ class FileStructure(_FileStructureBase):
 
     @classmethod
     def from_bytes(cls, data: bytes) -> FileStructure:
-        """Parse a raw musl ``struct _IO_FILE`` byte sequence into a ``FileStructure``.
+        r"""Parse a raw musl ``struct _IO_FILE`` byte sequence into a ``FileStructure``.
 
         Arguments:
             data(bytes): Raw bytes matching ``sizeof(struct _IO_FILE)`` for the
