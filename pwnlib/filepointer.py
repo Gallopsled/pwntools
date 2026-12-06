@@ -331,6 +331,8 @@ class FileStructure(_FileStructureBase):
     r"""
     Crafts a glibc FILE structure, with default values for some fields, like _lock which should point to null ideally, set.
 
+    For musl libc ``FILE`` structures, see :class:`pwnlib.libc.musl.FileStructure`.
+
     Arguments:
         null(int)
             A pointer to NULL value in memory. This pointer can lie in any segment (stack, heap, bss, libc etc)
