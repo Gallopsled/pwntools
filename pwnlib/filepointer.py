@@ -424,7 +424,7 @@ class FileStructure(_FileStructureBase):
         '_flags2': _IOFileFlags2,
     }
 
-    def __init__(self, null=0):
+    def __init__(self, null: int = 0) -> None:
         self.vars_ = [member_desc['name'] for member_desc in variables]
         self.length = _update_var(context.bytes)
         offset = 0
