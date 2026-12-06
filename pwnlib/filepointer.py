@@ -21,7 +21,7 @@ Currently only 'amd64' and 'i386' architectures are supported
 """
 
 import ctypes
-from typing import TypedDict
+from typing import Any, ClassVar, TypedDict
 
 from pwnlib.context import context
 from pwnlib.log import getLogger
@@ -124,20 +124,24 @@ class IO_flags2:
     _IO_FLAGS2_NEED_LOCK = 128
 
 class _FlagsUnionBase(ctypes.Union):
-    def __getattr__(self, name):
+    _flags: Any
+    _flags_bits: Any
+
+    def __getattr__(self, name: str) -> Any:
         if any(name == field[0] for field in self._flags_bits._fields_):
             return getattr(self._flags_bits, name)
-        return super().__getattr__(name)
-    
-    def __setattr__(self, name, value):
+        raise AttributeError(f"'{type(self).__name__}' object has no attribute '{name}'")
+
+    def __setattr__(self, name: str, value: Any) -> None:
         if any(name == field[0] for field in self._flags_bits._fields_):
             setattr(self._flags_bits, name, value)
-        return super().__setattr__(name, value)
+            return
+        super().__setattr__(name, value)
 
-    def __int__(self):
+    def __int__(self) -> int:
         return int(self._flags)
 
-    def __str__(self):
+    def __str__(self) -> str:
         return "{:#x} ({})".format(self._flags, self._flags_bits)
 
 # https://elixir.bootlin.com/glibc/glibc-2.41/source/libio/libio.h#L66
@@ -195,9 +199,139 @@ class _IOFileFlags2(_FlagsUnionBase):
     ]
 
 
-class FileStructure:
+class _FileStructureBase:
+    """Shared base class for libc ``FILE`` structure builders."""
+
+    vars_: list[str]
+    length: dict[str, int]
+    offsets: dict[str, int]
+    _struct_size: int
+    _internal_attrs: ClassVar[frozenset[str]] = frozenset(
+        {'vars_', 'length', 'offsets', '_struct_size'}
+    )
+    _flags_fields: ClassVar[dict[str, type[_FlagsUnionBase]]] = {}
+    _strict_field_size: ClassVar[bool] = False
+    _store_raw_bytes_flags: ClassVar[bool] = False
+
+    def _field_slot_size(self, name: str) -> int:
+        idx = self.vars_.index(name)
+        if idx + 1 < len(self.vars_):
+            return self.offsets[self.vars_[idx + 1]] - self.offsets[name]
+        return self._struct_size - self.offsets[name]
+
+    def _max_bytes_size(self, name: str) -> int:
+        if name == 'flags':
+            return self._field_slot_size(name)
+        return self.length[name]
+
+    def __setattr__(self, item: str, value: Any) -> None:
+        if item in self._internal_attrs:
+            object.__setattr__(self, item, value)
+            return
+        if item not in self.vars_:
+            log.error("Unknown variable %r" % item)
+        self._set_field(item, value)
+
+    def _set_field(self, item: str, value: Any) -> None:
+        if isinstance(value, _FlagsUnionBase):
+            object.__setattr__(self, item, value)
+            return
+        if isinstance(value, (bytes, bytearray)):
+            self._set_bytes_field(item, bytes(value))
+            return
+        if item in self._flags_fields:
+            current = self.__dict__.get(item)
+            if not isinstance(current, _FlagsUnionBase):
+                current = self._flags_fields[item]()
+                object.__setattr__(self, item, current)
+            current._flags = value
+            return
+        object.__setattr__(self, item, value)
+
+    def _set_bytes_field(self, item: str, value: bytes) -> None:
+        if self._strict_field_size:
+            max_len = self._max_bytes_size(item)
+            if len(value) > max_len:
+                raise ValueError(
+                    f"Value for {item!r} is {len(value)} bytes, "
+                    f"exceeding maximum size of {max_len} bytes"
+                )
+        if item in self._flags_fields and not self._store_raw_bytes_flags:
+            current = self.__dict__.get(item)
+            if not isinstance(current, _FlagsUnionBase):
+                current = self._flags_fields[item]()
+                object.__setattr__(self, item, current)
+            current._flags = unpack(value.ljust(context.bytes, b'\x00'))
+            return
+        object.__setattr__(self, item, value)
+
+    def _pack_field(self, name: str) -> bytes:
+        val = getattr(self, name)
+        field_len = self.length[name]
+        if field_len == 0:
+            return b''
+        if isinstance(val, (bytes, bytearray)):
+            return bytes(val).ljust(max(field_len, len(val)), b'\x00')
+        int_val = int(val)
+        if (
+            name == 'flags'
+            and field_len == 4
+            and self._field_slot_size(name) == 8
+            and (int_val > 0xffffffff or int_val < -0x80000000)
+        ):
+            return pack(int_val, 64)
+        return pack(int_val, field_len * 8)
+
+    def _serialize_until(self, end_field: str | None = None) -> bytes:
+        if end_field is not None and end_field not in self.vars_:
+            return b''
+        buf = bytearray()
+        for name in self.vars_:
+            target_offset = self.offsets[name]
+            if len(buf) < target_offset:
+                buf += b'\x00' * (target_offset - len(buf))
+            buf += self._pack_field(name)
+            if name == end_field:
+                return bytes(buf)
+        if len(buf) < self._struct_size:
+            buf += b'\x00' * (self._struct_size - len(buf))
+        return bytes(buf)
+
+    def __repr__(self) -> str:
+        structure = []
+        for i in self.vars_:
+            val = getattr(self, i)
+            if isinstance(val, int):
+                structure.append(" %s: %#x" % (i, val))
+            else:
+                structure.append(" %s: %s" % (i, val))
+        return "{" + "\n".join(structure) + "}"
+
+    def __len__(self) -> int:
+        return len(bytes(self))
+
+    def __bytes__(self) -> bytes:
+        return self._serialize_until()
+
+    def __flat__(self) -> bytes:
+        return bytes(self)
+
+    def struntil(self, v: str) -> bytes:
+        r"""
+        Payload for stuff till 'v' where 'v' is a structure member. This payload includes 'v' as well.
+
+        Arguments:
+            v(string)
+                The name of the field uptil which the payload should be created.
+        """
+        return self._serialize_until(v)
+
+
+class FileStructure(_FileStructureBase):
     r"""
-    Crafts a FILE structure, with default values for some fields, like _lock which should point to null ideally, set.
+    Crafts a glibc FILE structure, with default values for some fields, like _lock which should point to null ideally, set.
+
+    For musl libc ``FILE`` structures, see :class:`pwnlib.libc.musl.FileStructure`.
 
     Arguments:
         null(int)
@@ -217,10 +351,12 @@ class FileStructure:
         >>> payload
         b'\x07\x18\xad\xfb\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xbe\xba\xfe\xca\x00\x00\x00\x00\r\xf0\xce\xfa\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xff\xff\xff\xff\xff\xff\xff\xff\x00\x00\x00\x00\x00\x00\x00\x00\xef\xee\xdb\xea\r\x00\x00\x00\xff\xff\xff\xff\xff\xff\xff\xff\x00\x00\x00\x00\x00\x00\x00\x00\xef\xee\xdb\xea\r\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00'
 
-        Check the length of the FileStructure
+        Check the length of the FileStructure and ``flat()`` integration
 
         >>> len(fileStr)
         224
+        >>> flat(fileStr) == payload
+        True
 
         The definition for __repr__ orders the structure members and displays then in a dictionary format. It's useful when viewing a structure objet in python/IPython shell
 
@@ -260,6 +396,12 @@ class FileStructure:
          _unused2: 0x0
          vtable: 0x0}
 
+        Resetting ``flags`` clears individual flag bits as well:
+
+        >>> q.flags = 0
+        >>> q.flags._IO_TIED_PUT_GET
+        0
+
         Bytes fields are padded to the correct field size.
         For example, _unused2 is 40 bytes on i386, so a short value gets
         zero-padded to 40, not to context.bytes (4):
@@ -271,53 +413,31 @@ class FileStructure:
         >>> fileStr2._unused2 = b'AB'
         >>> len(bytes(fileStr2)) == old_len
         True
+        >>> len(fileStr2.struntil('_lock'))
+        76
     """
 
     vars_: list[str] = []
     length: dict[str, int] = {}
+    _flags_fields: ClassVar[dict[str, type[_FlagsUnionBase]]] = {
+        'flags': _IOFileFlags,
+        '_flags2': _IOFileFlags2,
+    }
 
-    def __init__(self, null=0):
-            self.vars_ = [member_desc['name'] for member_desc in variables]
-            self.setdefault(null)
-            self.length = _update_var(context.bytes)
-            self._old_offset = (1 << context.bits) - 1
+    def __init__(self, null: int = 0) -> None:
+        self.vars_ = [member_desc['name'] for member_desc in variables]
+        self.length = _update_var(context.bytes)
+        offset = 0
+        offsets: dict[str, int] = {}
+        for name in self.vars_:
+            offsets[name] = offset
+            offset += self.length[name]
+        self.offsets = offsets
+        self._struct_size = offset
+        self.setdefault(null)
+        self._old_offset = (1 << context.bits) - 1
 
-    def __setattr__(self,item,value):
-        if item in FileStructure.__dict__ or item in self.vars_:
-            if hasattr(self, item) and isinstance(getattr(self, item), _FlagsUnionBase):
-                if isinstance(value, (bytes, bytearray)):
-                    getattr(self, item)._flags = unpack(value.ljust(context.bytes, b'\x00'))
-                else:
-                    getattr(self, item)._flags = value
-            else:
-                object.__setattr__(self,item,value)
-        else:
-            log.error("Unknown variable %r" % item)
-
-    def __repr__(self):
-        structure=[]
-        for i in self.vars_:
-            val = getattr(self, i)
-            if isinstance(val, int):
-                structure.append(" %s: %#x" % (i, val))
-            else:
-                structure.append(" %s: %s" % (i, val))
-        return "{"+ "\n".join(structure)+"}"
-
-    def __len__(self):
-        return len(bytes(self))
-
-    def __bytes__(self):
-        structure = b''
-        for val in self.vars_:
-            if isinstance(getattr(self, val), bytes):
-                structure += getattr(self, val).ljust(self.length[val], b'\x00')
-            else:
-                if self.length[val] > 0:
-                    structure += pack(int(getattr(self, val)), self.length[val]*8)
-        return structure
-
-    def struntil(self,v):
+    def struntil(self, v: str) -> bytes:
         r"""
         Payload for stuff till 'v' where 'v' is a structure member. This payload includes 'v' as well.
 
@@ -343,17 +463,7 @@ class FileStructure:
             >>> len(fileStr.struntil("_IO_buf_end"))
             72
         """
-        if v not in self.vars_:
-            return b''
-        structure = b''
-        for val in self.vars_:
-            if isinstance(getattr(self, val), bytes):
-                structure += getattr(self, val).ljust(self.length[val], b'\x00')
-            else:
-                structure += pack(int(getattr(self, val)), self.length[val]*8)
-            if val == v:
-                break
-        return structure
+        return super().struntil(v)
 
     def setdefault(self,null):
             self.flags=_IOFileFlags()
