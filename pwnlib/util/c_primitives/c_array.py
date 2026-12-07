@@ -5,7 +5,6 @@ from typing import Any, Generic, overload
 from pwnlib.util.c_primitives.c_base import (
     CArrayItemT,
     BytesLike,
-    PwnType,
     Layout,
     OSFingerprint,
     PwnValue,
@@ -13,7 +12,7 @@ from pwnlib.util.c_primitives.c_base import (
     _type,
 )
 from pwnlib.util.c_primitives.c_composite import CompositeType
-from pwnlib.util.c_primitives.c_scalar import ScalarType
+from pwnlib.util.c_primitives.c_scalar import CChar, ScalarType
 from pwnlib.util.packing import unpack
 
 
@@ -128,7 +127,7 @@ class CArray(CompositeType, Generic[CArrayItemT]):
         BufferError: Zero-length array has no writable memory
     """
 
-    _type_: PwnType
+    _type_: type[CArrayItemT]
     """
     The type of elements in array.
     """
@@ -152,7 +151,7 @@ class CArray(CompositeType, Generic[CArrayItemT]):
     How many elements does the CArray contains. This may be variable as
     ``_count_`` may be set to ``0`` to indicate a variable array.
     """
-    _components: list[PwnValue]
+    _components: list[CArrayItemT]
 
     def __init__(
         self,
@@ -197,7 +196,7 @@ class CArray(CompositeType, Generic[CArrayItemT]):
     @overload
     def __getitem__(self, key: int) -> CArrayItemT: ...
 
-    def __getitem__(self, key: Any) -> CArrayItemT:
+    def __getitem__(self, key: Any) -> bytes | CArrayItemT:
         b = self._get_slice(key)
         if b is not None:
             return b
@@ -264,7 +263,7 @@ class CArray(CompositeType, Generic[CArrayItemT]):
         s.write(separator)
 
 
-class CCharArray(CArray[int]):
+class CCharArray(CArray[CChar]):
     """
     A specific array type targeting char array. Set variable with this type will print
     hexdump of elements.
@@ -301,10 +300,10 @@ class CCharArray(CArray[int]):
 
 
 def mk_anonymous_carray(
-    elem_type: PwnType,
+    elem_type: type[CArrayItemT],
     count: int,
     align: int = 0,
-) -> type[CArray]:
+) -> type[CArray[CArrayItemT]]:
     """
     Factory function to generate an anonymous ``CArray``.
 

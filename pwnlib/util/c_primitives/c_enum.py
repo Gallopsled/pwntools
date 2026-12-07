@@ -62,7 +62,7 @@ class CEnum(PwnValue):
             raise NotImplementedError(msg)
         super().__init__(view, ctx)
 
-    def _get_self(self) -> Any:
+    def _get_self(self) -> int:
         return self._unpack_view()
 
     @classmethod
@@ -97,7 +97,7 @@ class CEnum(PwnValue):
             return int(self) == value
         return super().__eq__(value)
 
-    def _print_to_stream(self, s: TextIOBase, v: bool, _: int) -> None:
+    def _print_to_stream(self, s: TextIOBase, v: bool, _indent: int) -> None:
         _, separator, _ = PwnValue._print_setup[v]
         val = int(self)
         try:
@@ -154,7 +154,7 @@ class CFlag(CEnum):
     ``IntFlag`` will be initialized to resolve the value on the memory.
     """
 
-    def _print_to_stream(self, s: TextIOBase, v: bool, _: int) -> None:
+    def _print_to_stream(self, s: TextIOBase, v: bool, _indent: int) -> None:
         _, separator, _ = PwnValue._print_setup[v]
         val = int(self)
         try:

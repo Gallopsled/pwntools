@@ -5,6 +5,7 @@ from typing import Any, overload
 from pwnlib.context import context
 from pwnlib.util.c_primitives.c_array import CArray
 from pwnlib.util.c_primitives.c_base import (
+    BitField,
     BitFieldType,
     BytesLike,
     PwnType,
@@ -16,7 +17,6 @@ from pwnlib.util.c_primitives.c_base import (
 )
 from pwnlib.util.c_primitives.c_composite import CompositeType
 from pwnlib.util.c_primitives.c_scalar import CInt, ScalarType
-from pwnlib.util.packing import unpack
 
 
 class CStruct(CompositeType):
@@ -185,30 +185,7 @@ class CStruct(CompositeType):
     """
     _components: OrderedDict[str, PwnValue]
     _len: int
-    _offsets32_: dict[str, int]
-    """
-    32-bit cache for member offsets in the struct. This dict is dynamically
-    constructed during ``_calc_size``.
-    """
-    _offsets64_: dict[str, int]
-    """
-    64-bit cache for member offsets in the struct. This dict is dynamically
-    constructed during ``_calc_size``.
-    """
-    _bitfields32_: dict[str, tuple[int, int]]
-    """
-    32-bit cache for bitfields information. The key is member name, and value is a
-    tuple consisting of ``bit_start`` and ``bitlen``. This dict is dynamically
-    constructed during ``_calc_size``.
-    """
-    _bitfields64_: dict[str, tuple[int, int]]
-    """
-    64-bit cache for bitfields information. The key is member name, and value is a
-    tuple consisting of ``bit_start`` and ``bitlen``. This dict is dynamically
-    constructed during ``_calc_size``.
-    """
     _int_offsets: dict[str, int]
-    _int_bitfields: dict[str, tuple[int, int]]
     _align_: int
     _packed_: bool = False
 
@@ -225,48 +202,48 @@ class CStruct(CompositeType):
             )
         super().__init__(view, ctx)
 
-        self._int_offsets = type(self)._get_layout(ctx).offsets
+        layout = type(self)._get_layout(self._ctx)
+        self._int_offsets = layout.offsets
         self._components = OrderedDict()
         for field in self._fields_:
             name = field[0]
-            field_t = field[1]
+            if name not in self._int_offsets:
+                # anonymous bitfields only reserve room in the layout, they hold no
+                # value on their own
+                continue
+            declared_t = field[1]
+            field_t: PwnType = (
+                declared_t[0] if isinstance(declared_t, tuple) else declared_t
+            )
             off = self._int_offsets[name]
-            bitstart = None
-            bitlen = None
-            if isinstance(field_t, tuple):  # bitfield
-                field_t = field_t[0]
-                off, bitstart, bitlen = off
             size = field_t._get_layout(self._ctx).size
+            view = self._view[off : off + size]
             if issubclass(field_t, CArray) and size == 0:
                 self._components[name] = field_t(self._view[off:], self._ctx)
-            elif bitstart is not None:
-                self._components[name] = field_t(
-                    self._view[off : off + size],
-                    self._ctx,
-                    bitstart,
-                    bitlen,
-                )
+            elif (bitfield := layout.bitfields.get(name)) is not None:
+                assert issubclass(field_t, CInt)
+                self._components[name] = field_t(view, self._ctx, bitfield)
             else:
-                self._components[name] = field_t(
-                    self._view[off : off + size],
-                    self._ctx,
-                )
+                self._components[name] = field_t(view, self._ctx)
 
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
         size = 0
         struct_align = 0
-        offsets: dict[str, int | tuple[int, int, int]] = {}
+        offsets: dict[str, int] = {}
+        bitfields: dict[str, BitField] = {}
 
         max_align = 1 if cls._packed_ else 0x100  # larger than any alignment
         bitstart = 0
+        # offset of the integer which holds the bitfields being placed
+        bitfield_offset = 0
         is64b = ctx.bits == 64
-        for idx, field in enumerate(cls._fields_):
-            field_t = field[1]
-            if isinstance(field_t, type):
+        for field in cls._fields_:
+            declared_t = field[1]
+            if isinstance(declared_t, type):
                 # not bitfield
                 bitstart = 0
-                layout = field_t._get_layout(ctx)
+                layout = declared_t._get_layout(ctx)
                 int_align = min(layout.align, max_align)
                 if len(field) == 4:
                     offset = field[2] if is64b else field[3]
@@ -274,10 +251,10 @@ class CStruct(CompositeType):
                     offset = _align_up(size, int_align)
                 offsets[field[0]] = offset
 
-            elif isinstance(field_t, tuple):
+            elif isinstance(declared_t, tuple):
                 # bitfield
-                bitlen = field_t[1]
-                field_t = field_t[0]
+                bitlen = declared_t[1]
+                field_t = declared_t[0]
                 layout = field_t._get_layout(ctx)
                 int_align = min(layout.align, max_align)
                 max_bitlen = layout.size * 8
@@ -307,14 +284,14 @@ class CStruct(CompositeType):
                     int_align = 1
                 elif bitstart and bitlen:
                     # adjacent bitfields and they are fit in one real field
-                    # bitstart != 0 ensures idx - 1 is accessible
-                    prev_field = cls._fields_[idx - 1][0]
-                    offset = offsets[prev_field][0]
+                    offset = bitfield_offset
                 else:
                     offset = _align_up(size, int_align)
                 if field[0]:  # skip recording if it's anonymous
-                    offsets[field[0]] = (offset, bitstart, bitlen)
+                    offsets[field[0]] = offset
+                    bitfields[field[0]] = BitField(bitstart, bitlen)
                 bitstart += bitlen
+                bitfield_offset = offset
 
             # struct { long x:4; int y:8; } may lead to size decrease
             size = max(size, _align_up(offset + layout.size, int_align))
@@ -323,65 +300,31 @@ class CStruct(CompositeType):
         if struct_align == 0:
             raise ValueError('No effective field in the struct')
         align = min(struct_align, max_align)
-        return Layout(_align_up(size, align), align, offsets)
-
-    def _get_int(self, field: str) -> int:
-        """
-        A specific getter for accessing ScalarType field in CStruct to support bitfield
-        and general number.
-
-        Arguments:
-            field: The field name in the struct. The field name must be checked that
-                   it's a member in the struct.
-
-        Returns:
-            The result read from underlying memory view.
-        """
-        bit_pair = self._int_bitfields.get(field)
-        off = self._int_offsets[field]
-        size = self._components[field]
-        assert isinstance(size, int)
-        raw_val = unpack(bytes(self._view[off : off + size]), size * 8)
-        if not bit_pair:
-            return raw_val
-        bitstart, bitlen = bit_pair
-        raw_val >>= bitstart
-        return raw_val & ((1 << bitlen) - 1)
+        return Layout(_align_up(size, align), align, offsets, bitfields)
 
     def __setattr__(self, name: str, value: Any, /) -> None:
         if '_components' not in self.__dict__ or name not in self._components:
             return object.__setattr__(self, name, value)
         rhs = self._components[name]
-        if isinstance(rhs, int):
-            if isinstance(value, int) and (bit_pair := self._int_bitfields.get(name)):
-                bitstart, bitlen = bit_pair
-                if value < 0:
-                    # need positive value to make following logic work
-                    value += 1 << bitlen
-                if value.bit_length() > bitlen or value < 0:
-                    raise ValueError(f"value can not fit in bitfield '{name}'")
-                off = self._int_offsets[name]
-                old = unpack(bytes(self._view[off : off + rhs]), rhs * 8)
-                mask = ((1 << bitlen) - 1) << bitstart
-                value = (value << bitstart) | (old & ~mask)
+        typ = rhs._copy_from(value)
+        if typ is not None:
+            raise ValueError(f"Can't set {_type(self)}.{name} with {_type(typ)}")
 
-            if not self._set_int_from(self._int_offsets[name], rhs, value):
-                raise ValueError(f"Can't set {_type(self)}.{name} with {_type(value)}")
-        else:  # isinstance(rhs, PwnValue)
-            typ = rhs._copy_from(value)
-            if typ is not None:
-                raise ValueError(f"Can't set {_type(self)}.{name} with {_type(typ)}")
-
-    def __getattr__(self, name: str) -> PwnValue:
+    def __getattr__(self, name: str) -> Any:
+        """
+        Read a member of the struct. The value is whatever the member type resolves
+        to on memory, i.e. an ``int``/``float`` for scalars and the composite object
+        itself for composite types.
+        """
         if '_components' not in self.__dict__ or name not in self._components:
             raise AttributeError(f"'{_type(self)}' object has no attribute '{name}'")
-        return self._components[name]._get_self()  # PwnValue
+        return self._components[name]._get_self()
 
     @overload
     def __getitem__(self, key: slice) -> bytes: ...
 
     @overload
-    def __getitem__(self, key: str) -> PwnValue: ...
+    def __getitem__(self, key: str) -> Any: ...
 
     def __getitem__(self, key: Any) -> Any:
         b = self._get_slice(key)
@@ -396,7 +339,7 @@ class CStruct(CompositeType):
     def __setitem__(self, key: slice, value: BytesLike) -> None: ...
 
     @overload
-    def __setitem__(self, key: str, value: PwnValue) -> None: ...
+    def __setitem__(self, key: str, value: Any) -> None: ...
 
     def __setitem__(self, key: Any, value: Any) -> None:
         if self._set_slice(key, value):
@@ -423,11 +366,7 @@ class CStruct(CompositeType):
         """
         if field_name not in self._components:
             raise ValueError(f"'{field_name}' is not exist in '{_type(self)}'")
-        off = self._int_offsets[field_name]
-        if isinstance(off, int):
-            return off
-        # isinstance(off, tuple[int, int, int])
-        return off[0]
+        return self._int_offsets[field_name]
 
     def struntil(self, field_name: str) -> bytes:
         """
@@ -459,12 +398,7 @@ class CStruct(CompositeType):
             s.write(' ' * indent)
             if v:
                 s.write(f'{off:<+#{w}x} {field} = ')
-            if isinstance(value, PwnValue):
-                value._print_to_stream(s, v, indent)
-            else:  # isinstance(value[0], int)
-                unpacked = self._get_int(field)
-                s.write(f'{unpacked:#x},')
-                s.write(separator)
+            value._print_to_stream(s, v, indent)
         PwnValue._remove_non_verbose_tail(s, v)
         indent -= step
         s.write(' ' * indent)
