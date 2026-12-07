@@ -1,64 +1,69 @@
 import struct
 from io import TextIOBase
-from typing import Any
+from typing import Any, TypeVar
 
 from pwnlib.util.c_primitives.c_base import (
+    BitField,
     BytesLike,
     Layout,
     OSFingerprint,
-    PwnType,
     PwnValue,
 )
 from pwnlib.util.packing import unpack
 
 
 class CInt(PwnValue):
-    _bitstart: int | None
-    _bitmask: int | None
+    _bitfield: BitField | None
+    """
+    The bitfield this integer is placed in, or ``None`` if the whole integer is the
+    value.
+    """
 
     def __init__(
         self,
         view: BytesLike | memoryview | None = None,
         ctx: OSFingerprint | None = None,
-        bitstart: int | None = None,
-        bitlen: int | None = None,
+        bitfield: BitField | None = None,
     ) -> None:
         super().__init__(view, ctx)
-        if bitstart is not None and bitlen is not None:
-            if bitstart < 0 or bitstart >= self._len * 8:
-                raise ValueError(f'{bitstart=} exceeds the integer range')
-            if bitlen < 0:
-                raise ValueError(f'Invalid {bitlen=}')
-            if bitlen == 0:
-                raise ValueError('Sorry, bitlen == 0 placement is unsupported')
-            if bitstart + bitlen > self._len * 8:
-                raise ValueError(f'{bitstart+bitlen=} exceeds the integer range')
-            self._bitstart = bitstart
-            self._bitmask = ((1 << bitlen) - 1) << bitstart
-        else:
-            self._bitstart = None
-            self._bitmask = None
+        if bitfield is None:
+            self._bitfield = None
+            return
+
+        # the bitfield is shared with every other integer placed in the same field,
+        # only check that it fits in this integer
+        bitstart = bitfield.start
+        bitlen = bitfield.length
+        if bitstart < 0 or bitstart >= self._len * 8:
+            raise ValueError(f'{bitstart=} exceeds the integer range')
+        if bitlen < 0:
+            raise ValueError(f'Invalid {bitlen=}')
+        if bitlen == 0:
+            raise ValueError('Sorry, bitlen == 0 placement is unsupported')
+        if bitstart + bitlen > self._len * 8:
+            raise ValueError(f'{bitstart+bitlen=} exceeds the integer range')
+        self._bitfield = bitfield
+
+    def _get_value(self) -> int:
+        """
+        Read the integer on memory, narrowed down to the bitfield if there is one.
+        """
+        word = self._unpack_view()
+        bitfield = self._bitfield
+        if bitfield is not None:
+            word = bitfield.extract(word)
+        return word
 
     def _get_self(self) -> int:
-        word = self._unpack_view()
-        if self._bitstart is not None:
-            word &= self._bitmask
-            word >>= self._bitstart
-        return word
+        return self._get_value()
 
     def _copy_from(self, value: Any) -> type[Any] | None:
         if isinstance(value, int):
-            if self._bitstart is None:
+            bitfield = self._bitfield
+            if bitfield is None:
                 self._pack_view(value)
             else:
-                lowmask = self._bitmask >> self._bitstart
-                real_value = value if value >= 0 else value + lowmask + 1
-                if real_value < 0 or real_value > lowmask:
-                    raise ValueError(f'{value=} is out of [0, {lowmask}]')
-                word = self._unpack_view() & ~self._bitmask
-                masked = value & lowmask
-                masked <<= self._bitstart
-                self._pack_view(word | masked)
+                self._pack_view(bitfield.insert(self._unpack_view(), value))
             return None
 
         return super()._copy_from(value)
@@ -67,13 +72,9 @@ class CInt(PwnValue):
     def _calc_layout(cls, _: OSFingerprint) -> Layout:
         return Layout(4, 4)
 
-    def _print_to_stream(self, s: TextIOBase, v: bool, _: int) -> None:
+    def _print_to_stream(self, s: TextIOBase, v: bool, _indent: int) -> None:
         _, sep, _ = PwnValue._print_setup[v]
-        word = self._unpack_view()
-        if self._bitstart is not None:
-            word &= self._bitmask
-            word >>= self._bitstart
-        s.write(hex(word))
+        s.write(hex(self._get_value()))
         s.write(',')
         s.write(sep)
 
@@ -95,8 +96,10 @@ class CChar(CInt):
         return Layout(1, 1)
 
     def _print_to_stream(self, s: TextIOBase, v: bool, indent: int) -> None:
-        if self._bitstart is not None:
-            self._print_to_stream(s, v, indent)
+        if self._bitfield is not None:
+            # A bitfield does not hold a character, print it as an integer instead
+            super()._print_to_stream(s, v, indent)
+            return
 
         _, sep, _ = PwnValue._print_setup[v]
         if v:
@@ -117,12 +120,9 @@ class CBool(CInt):
     def _calc_layout(cls, _: OSFingerprint) -> Layout:
         return Layout(1, 1)
 
-    def _print_to_stream(self, s: TextIOBase, v: bool, _: int) -> None:
+    def _print_to_stream(self, s: TextIOBase, v: bool, _indent: int) -> None:
         _, sep, _ = PwnValue._print_setup[v]
-        word = self._unpack_view()
-        if self._bitstart is not None:
-            word &= self._bitmask
-            word >>= self._bitstart
+        word = self._get_value()
         s.write(f'{word:#x} ({bool(word)})')
         s.write(',')
         s.write(sep)
@@ -187,13 +187,14 @@ class CFloat(PwnValue):
             value = float(value)
         if isinstance(value, float):
             self._view[: self._len] = struct.pack(self._format, value)
+            return None
         return super()._copy_from(value)
 
     @classmethod
     def _calc_layout(cls, _: OSFingerprint) -> Layout:
         return Layout(4, 4)
 
-    def _print_to_stream(self, s: TextIOBase, v: bool, _: int) -> None:
+    def _print_to_stream(self, s: TextIOBase, v: bool, _indent: int) -> None:
         _, sep, _ = PwnValue._print_setup[v]
         s.write(str(struct.unpack(self._format, self._view[: self._len])[0]))
         s.write(',')
@@ -210,7 +211,10 @@ class CDouble(CFloat):
         return Layout(8, 8)
 
 
-def mk_named_scalar(name: str, parent: PwnType) -> PwnType:
+ScalarT = TypeVar('ScalarT', bound=PwnValue)
+
+
+def mk_named_scalar(name: str, parent: type[ScalarT]) -> type[ScalarT]:
     return type(name, (parent,), {})
 
 

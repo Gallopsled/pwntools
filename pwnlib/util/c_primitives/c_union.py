@@ -14,7 +14,6 @@ from pwnlib.util.c_primitives.c_base import (
 )
 from pwnlib.util.c_primitives.c_composite import CompositeType
 from pwnlib.util.c_primitives.c_scalar import ScalarType
-from pwnlib.util.packing import unpack
 
 
 class CUnion(CompositeType):
@@ -110,10 +109,14 @@ class CUnion(CompositeType):
         size = max(layout.size for layout in elem_layouts)
         return Layout(_align_up(size, align), align)
 
-    def __getattr__(self, name: str) -> PwnValue:
+    def __getattr__(self, name: str) -> Any:
+        """
+        Read a member of the union. The value is whatever the member type resolves to
+        on memory, i.e. an ``int``/``float`` for scalars and the composite object
+        itself for composite types.
+        """
         if '_components' not in self.__dict__ or name not in self._components:
             raise AttributeError(f"'{_type(self)}' object has no attribute '{name}'")
-        rhs = self._components[name]
         return self._components[name]._get_self()
 
     def __setattr__(self, name: str, value: Any, /) -> None:
@@ -128,7 +131,7 @@ class CUnion(CompositeType):
     def __getitem__(self, key: slice) -> bytes: ...
 
     @overload
-    def __getitem__(self, key: str) -> PwnValue: ...
+    def __getitem__(self, key: str) -> Any: ...
 
     def __getitem__(self, key: Any) -> Any:
         b = self._get_slice(key)
@@ -165,12 +168,7 @@ class CUnion(CompositeType):
             s.write(' ' * indent)
             if v:
                 s.write(f'{field} = ')
-            if isinstance(value, PwnValue):
-                value._print_to_stream(s, v, indent)
-            else:  # isinstance(value, int)
-                unpacked = unpack(bytes(self._view[:value]), value * 8)
-                s.write(f'{unpacked:#x},')
-                s.write(separator)
+            value._print_to_stream(s, v, indent)
         PwnValue._remove_non_verbose_tail(s, v)
         indent -= step
         s.write(' ' * indent)

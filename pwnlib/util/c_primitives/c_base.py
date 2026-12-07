@@ -4,7 +4,7 @@ import builtins
 from enum import Enum
 from io import StringIO, TextIOBase
 from typing import Any, Generic, TypeAlias, TypeVar, overload
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from pwnlib.context import context
 from pwnlib.util.packing import _need_bytes, pack, unpack
@@ -61,6 +61,51 @@ class OSFingerprint:
     endian: str
 
 
+@dataclass(slots=True)
+class BitField:
+    """
+    A simple dataclass to help defining and processing integer bitfields. Only
+    used in ``CStruct``.
+    """
+
+    start: int
+    """
+    The index of the lowest bit of the bitfield.
+    """
+    length: int
+    """
+    How many bits the bitfield takes.
+    """
+    mask: int = field(init=False, repr=False)
+    """
+    The mask covering every bit of the bitfield within the holding integer.
+    For example, ``start=4``, ``length=4`` generates ``mask=0xf0``.
+    """
+
+    def __post_init__(self) -> None:
+        self.mask = ((1 << self.length) - 1) << self.start
+
+    def extract(self, word: int) -> int:
+        """
+        Read the value of the bitfield out of ``word``, the integer holding it.
+        """
+        return (word & self.mask) >> self.start
+
+    def insert(self, word: int, value: int) -> int:
+        """
+        Return ``word`` with the bitfield replaced by ``value``. ``value`` is stored
+        as an unsigned number, so a negative ``value`` wraps within the bitfield.
+
+        Raises:
+            ValueError: ``value`` does not fit in the bitfield.
+        """
+        lowmask = self.mask >> self.start
+        real_value = value if value >= 0 else value + lowmask + 1
+        if real_value < 0 or real_value > lowmask:
+            raise ValueError(f'{value=} is out of [0, {lowmask}]')
+        return (word & ~self.mask) | ((value & lowmask) << self.start)
+
+
 @dataclass(match_args=False, slots=True)
 class Layout:
     size: int
@@ -71,11 +116,16 @@ class Layout:
     """
     The alignment requirement for the type.
     """
-    offsets: dict[str, int | tuple[int, int, int]] | None = None
+    offsets: dict[str, int] = field(default_factory=dict)
     """
-    The cache for field offsets in the struct. If the field is bitfield,
-    store ``bitstart`` and ``bitlen`` by the way. Only used when constructing
-    CStruct.
+    The cache for field offsets in the struct. Only filled in when
+    constructing ``CStruct``, hence empty for every other type.
+    """
+    bitfields: dict[str, BitField] = field(default_factory=dict)
+    """
+    The cache for bitfield instances, generated during layout initialization
+    and used when creating ``CInt`` instances. Only filled in when
+    constructing ``CStruct``.
     """
 
 
@@ -202,10 +252,8 @@ class PwnValue:
     @classmethod
     def _get_layout(cls, ctx: OSFingerprint) -> Layout:
         """
-        Returns the layout of the type with current context or given context.
+        Returns the layout of the type with given context.
         """
-        if ctx is None:
-            ctx = OSFingerprint(context.arch, context.os, context.bits, context.endian)
         if hasattr(cls, '_cache_'):
             if isinstance(cls._cache_, tuple) and cls._cache_[0] == ctx:
                 return cls._cache_[1]
@@ -380,30 +428,3 @@ class PwnValue:
             self._view[s] = data.ljust(s.stop - s.start, b'\x00')
             return True
         return False
-
-    def _set_int_from(self, offset: int, size: int, value: Any) -> bool:
-        """
-        Set ``int`` field with ``BytesLike`` or ``int``.
-
-        Arguments:
-            offset: The offset of the field from ``self._view``.
-            size: The size of the field.
-            value: The object to assign the field.
-
-        Returns:
-            ``True`` if the field is assigned with ``value`` successfully, or ``False``
-            if the type of ``value`` is incompatible.
-
-        Raises:
-            ValueError: ``value`` is larger than size of the field.
-        """
-        if isinstance(value, int):
-            self._view[offset : offset + size] = pack(value, size * 8)
-        elif isinstance(value, (str, bytes, bytearray)):
-            data = _need_bytes(value)
-            if len(data) > size:
-                raise ValueError(f'Filling bytes larger than the field')
-            self._view[offset : offset + size] = data.ljust(size, b'\x00')
-        else:
-            return False
-        return True
