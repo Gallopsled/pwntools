@@ -310,7 +310,7 @@ class PwnValue:
         Returns the layout of the type with given context. In any case this method
         should be called to utilize the cache mechanism to speed up layout calculating.
         """
-        if hasattr(cls, '_cache_'):
+        if '_cache_' in cls.__dict__:
             if isinstance(cls._cache_, tuple) and cls._cache_[0] == ctx:
                 return cls._cache_[1]
             if isinstance(cls._cache_, dict) and cls._cache_.get(ctx):
@@ -318,7 +318,7 @@ class PwnValue:
 
         layout = cls._calc_layout(ctx)
 
-        if not hasattr(cls, '_cache_'):
+        if '_cache_' not in cls.__dict__:
             cls._cache_ = (ctx, layout)
         elif isinstance(cls._cache_, tuple):  # we need to expand it
             old_ctx, old_layout = cls._cache_
