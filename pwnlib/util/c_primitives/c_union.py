@@ -190,11 +190,12 @@ class CUnion(CompositeType):
             if v:
                 s.write(f'{field} = ')
             value._print_to_stream(s, v, indent)
+            s.write(',')
+            s.write(separator)
         PwnValue._remove_non_verbose_tail(s, v)
         indent -= step
         s.write(' ' * indent)
-        s.write('},')
-        s.write(separator)
+        s.write('}')
 
 
 def mk_anonymous_cunion(

@@ -258,21 +258,13 @@ class CArray(CompositeType, Generic[CArrayItemT]):
             s.write(' ' * indent)
             if v:
                 s.write(f'[{i:<{w}}] = ')
-            if self._components:
-                self._components[i]._print_to_stream(s, v, indent)
-            else:
-                off = i * self._align_
-                unpacked = unpack(
-                    bytes(self._view[off : off + self._int_size]),
-                    self._int_size * 8,
-                )
-                s.write(f'{unpacked:#x},')
-                s.write(separator)
+            self._components[i]._print_to_stream(s, v, indent)
+            s.write(',')
+            s.write(separator)
         PwnValue._remove_non_verbose_tail(s, v)
         indent -= step
         s.write(' ' * indent)
-        s.write('],')
-        s.write(separator)
+        s.write(']')
 
 
 class CCharArray(CArray[CChar]):
@@ -307,8 +299,7 @@ class CCharArray(CArray[CChar]):
             s.write('  |')
             s.writelines(chr(e) if 0x20 <= e < 0x7F else '.' for e in b)
             s.write('|')
-        s.write('>,')
-        s.write(separator)
+        s.write('>')
 
 
 def mk_anonymous_carray(

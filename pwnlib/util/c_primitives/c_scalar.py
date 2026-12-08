@@ -79,28 +79,14 @@ class CInt(PwnValue):
         align = 4 if not hasattr(cls, '_align_') else cls._align_
         return Layout(4, align)
 
-    def _print_to_stream(self, s: TextIOBase, v: bool, _indent: int) -> None:
-        _, sep, _ = PwnValue._print_setup[v]
+    def _print_to_stream(self, s: TextIOBase, _v: bool, _indent: int) -> None:
         s.write(hex(self._get_value()))
-        s.write(',')
-        s.write(sep)
 
     def __int__(self) -> int:
         return self._get_self()
 
 
 class CChar(CInt):
-    def _copy_from(self, value: Any) -> type[Any] | None:
-        if isinstance(value, str):
-            if len(value) != 1:
-                raise ValueError(f'Only 1-char str allowed (not {value!r})')
-            b = value.encode()
-            if len(b) != 1:
-                raise ValueError(f'{value!r} encoded to {len(b)} bytes, not 1')
-            self._view[: self._len] = b
-            return None
-        return super()._copy_from(value)
-
     @classmethod
     def _calc_layout(cls, _: OSFingerprint) -> Layout:
         align = 1 if not hasattr(cls, '_align_') else cls._align_
@@ -112,13 +98,10 @@ class CChar(CInt):
             super()._print_to_stream(s, v, indent)
             return
 
-        _, sep, _ = PwnValue._print_setup[v]
         if v:
             s.write(hex(self._unpack_view()))
             s.write(' ')
         s.write(repr(bytes(self._view[: self._len]))[1:])  # strips 'b'
-        s.write(',')
-        s.write(sep)
 
 
 class CBool(CInt):
@@ -132,12 +115,9 @@ class CBool(CInt):
         align = 1 if not hasattr(cls, '_align_') else cls._align_
         return Layout(1, align)
 
-    def _print_to_stream(self, s: TextIOBase, v: bool, _indent: int) -> None:
-        _, sep, _ = PwnValue._print_setup[v]
+    def _print_to_stream(self, s: TextIOBase, _v: bool, _indent: int) -> None:
         word = self._get_value()
         s.write(f'{word:#x} ({bool(word)})')
-        s.write(',')
-        s.write(sep)
 
     def __bool__(self) -> bool:
         return bool(self._unpack_view())
@@ -218,11 +198,8 @@ class CFloat(PwnValue):
         align = 4 if not hasattr(cls, '_align_') else cls._align_
         return Layout(4, align)
 
-    def _print_to_stream(self, s: TextIOBase, v: bool, _indent: int) -> None:
-        _, sep, _ = PwnValue._print_setup[v]
+    def _print_to_stream(self, s: TextIOBase, _v: bool, _indent: int) -> None:
         s.write(str(struct.unpack(self._format, self._view[: self._len])[0]))
-        s.write(',')
-        s.write(sep)
 
     def __float__(self) -> float:
         return self._get_self()
@@ -261,7 +238,7 @@ def mk_named_scalar(
         Generated new type.
 
     Examples:
-        >>> mk_named_scalar('pid_t', ScalarType.int, lambda self, s, v, i: s.write(repr(self._get_self()) + '  '))()
+        >>> mk_named_scalar('pid_t', ScalarType.int, lambda self, s, v, i: s.write(repr(self._get_self())))()
         0
     """
     members: dict[str, Any] = {}

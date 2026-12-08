@@ -382,13 +382,11 @@ class PwnValue:
     def __str__(self) -> str:
         with StringIO() as s:
             self._print_to_stream(s, False, 0)
-            s.truncate(s.tell() - 2)  # strip comma and separator
             return s.getvalue()
 
     def __repr__(self) -> str:
         with StringIO() as s:
             self._print_to_stream(s, True, 0)
-            s.truncate(s.tell() - 2)  # strip comma and separator
             return s.getvalue()
 
     def __len__(self) -> int:

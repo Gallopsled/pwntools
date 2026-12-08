@@ -110,7 +110,6 @@ class CEnum(PwnValue):
         return super().__eq__(value)
 
     def _print_to_stream(self, s: TextIOBase, v: bool, _indent: int) -> None:
-        _, separator, _ = PwnValue._print_setup[v]
         val = int(self)
         try:
             member = self._disp_type_(val)
@@ -121,8 +120,6 @@ class CEnum(PwnValue):
                 s.write(f'{val:#x} {Enum.__repr__(member)}')
             else:
                 s.write(f'{val:#x} <{Enum.__str__(member)}>')
-        s.write(',')
-        s.write(separator)
 
 
 class CFlag(CEnum):
@@ -173,7 +170,6 @@ class CFlag(CEnum):
     """
 
     def _print_to_stream(self, s: TextIOBase, v: bool, _indent: int) -> None:
-        _, separator, _ = PwnValue._print_setup[v]
         val = int(self)
         try:
             member = self._disp_type_(val)
@@ -184,5 +180,3 @@ class CFlag(CEnum):
                 s.write(f'{val:#x} {Flag.__repr__(self._disp_type_(val))}')
             else:
                 s.write(f'{val:#x} <{Flag.__str__(self._disp_type_(val))}>')
-        s.write(',')
-        s.write(separator)
