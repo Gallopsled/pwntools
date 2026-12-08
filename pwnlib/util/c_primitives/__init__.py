@@ -197,7 +197,9 @@ from pwnlib.util.c_primitives.c_array import (
     mk_anonymous_cchararray,
 )
 from pwnlib.util.c_primitives.c_base import (
+    BitField,
     BytesLike,
+    Layout,
     PwnType,
     PwnValue,
     _type,
@@ -221,6 +223,7 @@ from pwnlib.util.c_primitives.c_struct import CStruct, mk_anonymous_cstruct
 from pwnlib.util.c_primitives.c_union import CUnion, mk_anonymous_cunion
 
 __all__ = [
+    'BitField',
     'BytesLike',
     'CArray',
     'CBool',
@@ -238,6 +241,7 @@ __all__ = [
     'CUnion',
     'CVoidP',
     'CWCharT',
+    'Layout',
     'PwnType',
     'PwnValue',
     'ScalarType',
