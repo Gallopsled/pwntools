@@ -116,20 +116,22 @@ class CUnion(CompositeType):
 
         self._components = OrderedDict()
         for field in self._fields_:
-            field_t = field[1]
-            layout = field_t._get_layout(self._ctx)
+            field_type = field[1]
+            layout = field_type._get_layout(self._ctx)
             size = layout.size
-            if hasattr(field_t, '_variable') and field_t._variable:
+            if '_variable' in field_type.__dict__ and field_type._variable:
                 size = self._len
-            self._components[field[0]] = field_t(self._view[:size], self._ctx)
+            self._components[field[0]] = field_type(self._view[:size], self._ctx)
 
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
+        if len(cls._fields_) == 0 or all(not field[0] for field in cls._fields_):
+            raise ValueError('No field in union or all fields are anonymous')
         elem_layouts = [field[1]._get_layout(ctx) for field in cls._fields_]
-        if not hasattr(cls, '_variable'):
+        if '_variable' not in cls.__dict__:
             # after variable is injected into fields
             cls._variable = all(
-                hasattr(field[1], '_variable') and field[1]._variable
+                '_variable' in field[1].__dict__ and field[1]._variable
                 for field in cls._fields_
             )
         if hasattr(cls, '_align_'):

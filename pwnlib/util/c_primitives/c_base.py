@@ -240,12 +240,14 @@ class PwnValue:
             self._view = memoryview(_need_bytes(view))
         elif isinstance(view, memoryview):
             self._view = view.cast('B')
-        if len(view) < self._len:
+        if len(self._view) < self._len:
             raise ValueError(f'view is smaller than the {_type(self)} ({self._len})')
-        if not hasattr(type(self), '_variable') or not type(self)._variable:
+        if '_variable' not in type(self).__dict__ or not type(self)._variable:
             # _variable attribute for composite types has been initialized
             # during _get_layout
             self._view = self._view[: self._len]
+        elif '_variable' in type(self).__dict__ and type(self)._variable:
+            self._len = len(self._view)
 
     def _get_self(self) -> Any:
         """
@@ -412,6 +414,9 @@ class PwnValue:
             return s.getvalue()
 
     def __len__(self) -> int:
+        """
+        Returns how many bytes does the type holds.
+        """
         return self._len
 
     def __bytes__(self) -> bytes:

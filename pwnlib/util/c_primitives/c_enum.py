@@ -1,6 +1,6 @@
 from enum import Enum, Flag, IntEnum, IntFlag
 from io import TextIOBase
-from typing import Any, Generic, overload
+from typing import Any, Generic, TypeVar, overload
 
 from pwnlib.util.c_primitives.c_base import (
     BytesLike,
@@ -13,6 +13,8 @@ from pwnlib.util.c_primitives.c_base import (
 from pwnlib.util.c_primitives.c_scalar import CInt, ScalarType
 from pwnlib.util.packing import pack, unpack
 
+
+CEnumT = TypeVar('CEnumT', bound='CEnum')
 
 class CEnum(PwnValue):
     r"""
@@ -82,12 +84,11 @@ class CEnum(PwnValue):
             raise NotImplementedError(msg)
         super().__init__(view, ctx)
 
-    def _get_self(self) -> int:
+    def _get_self(self: CEnumT) -> CEnumT:
         """
-        Enums or flags are actually ``int``, so when they are accessed, return
-        the unpacked value.
+        To display the flag value when accessed, ``self`` should be returned.
         """
-        return self._unpack_view()
+        return self
 
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:

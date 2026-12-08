@@ -17,6 +17,7 @@ class CInt(PwnValue):
     """
     Represents ``int`` keyword in C. The scalar instance can hold a number, or
     access the number through the underlying buffer with bitfield convention.
+    All integers are treated as unsigned numbers.
 
     Arguments:
         view: Existing memory view, generate memory view with given bytes, or create
@@ -114,6 +115,7 @@ class CChar(CInt):
     """
     Represents ``char`` keyword in C. The scalar instance can hold a number, or
     access the number through the underlying buffer with bitfield convention.
+    All integers are treated as unsigned numbers.
     """
     @classmethod
     def _calc_layout(cls, _: OSFingerprint) -> Layout:
@@ -141,6 +143,7 @@ class CBool(CInt):
     """
     Represents ``bool`` keyword in C. The scalar instance can hold a number, or
     access the number through the underlying buffer with bitfield convention.
+    All integers are treated as unsigned numbers.
     """
     def _copy_from(self, value: Any) -> type[Any] | None:
         """
@@ -168,7 +171,7 @@ class CBool(CInt):
         s.write(f'{word:#x} ({bool(word)})')
 
     def __bool__(self) -> bool:
-        return bool(self._unpack_view())
+        return bool(self._get_self())
 
     def __eq__(self, value: object, /) -> bool:
         if isinstance(value, bool):
@@ -180,6 +183,7 @@ class CShort(CInt):
     """
     Represents ``short`` keyword in C. The scalar instance can hold a number, or
     access the number through the underlying buffer with bitfield convention.
+    All integers are treated as unsigned numbers.
     """
     @classmethod
     def _calc_layout(cls, _: OSFingerprint) -> Layout:
@@ -194,8 +198,8 @@ class CLong(CInt):
     """
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
-        size = 4 if ctx.os != 'linux' else ctx.bits // 8
-        align = 4 if ctx.os != 'linux' else ctx.bits // 8
+        size = 4 if ctx.os == 'windows' else ctx.bits // 8
+        align = 4 if ctx.os == 'windows' else ctx.bits // 8
         align = align if not hasattr(cls, '_align_') else cls._align_
         return Layout(size, align)
 
@@ -204,6 +208,7 @@ class CLongLong(CInt):
     """
     Represents ``long long`` keyword in C. The scalar instance can hold a number, or
     access the number through the underlying buffer with bitfield convention.
+    All integers are treated as unsigned numbers.
     """
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
@@ -217,7 +222,7 @@ class CVoidP(CInt):
     Represents any pointer in C. Since pointers can not be dereferenced here,
     distinguishing different pointer types is meaningless. The scalar instance
     can hold a number, or access the number through the underlying buffer with
-    bitfield convention.
+    bitfield convention. Pointers are treated as unsigned numbers.
     """
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
@@ -229,6 +234,7 @@ class CWCharT(CInt):
     """
     Represents ``wchar_t`` keyword in C. The scalar instance can hold a number, or
     access the number through the underlying buffer with bitfield convention.
+    All integers are treated as unsigned numbers.
     """
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
@@ -297,6 +303,8 @@ class CFloat(PwnValue):
     def __eq__(self, value: object, /) -> bool:
         if isinstance(value, float):
             return float(self) == value
+        if isinstance(value, int):
+            return float(self) == float(value)
         return super().__eq__(value)
 
 
@@ -337,6 +345,7 @@ def mk_named_scalar(
         Generated new type.
 
     Examples:
+        >>> from io import TextIOBase
         >>> def print_pid(self, s: TextIOBase, v: bool, i: int) -> None:
         ...     s.write(repr(int(self)))
         ...
@@ -386,6 +395,7 @@ class ScalarType:
 
     int = mk_named_scalar('int', CInt)
     dword = mk_named_scalar('dword', CInt)
+    unsigned = mk_named_scalar('unsigned', CInt)
     uint = mk_named_scalar('uint', CInt)
     int32_t = mk_named_scalar('int32_t', CInt)
     uint32_t = mk_named_scalar('uint32_t', CInt)
