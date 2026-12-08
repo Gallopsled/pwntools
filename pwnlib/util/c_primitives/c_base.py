@@ -158,9 +158,27 @@ class PwnValue:
               region of memory later, or ``None`` to allocate a new region of memory
               to place variables. Passing ``str`` or ``bytes`` is equivalent to
               passing the underlying memoryview.
+        ctx: The context when initializing structure. Set to ``None`` to capture
+             context when initializing.
 
     Raises:
         ValueError: ``sizeof(view)`` is less than the size of the struct.
+        TypeError: ``view`` is not C-continuous
+
+    Examples:
+        You can't create :py:class:`PwnValue` with noncontinuous memoryview.
+        The underlying buffer (if specified) can not be too small to hold the type.
+
+        >>> from pwnlib.util.c_primitives.c_scalar import CInt
+        >>> view = memoryview(b'12345678')[::2]
+        >>> CInt(view)
+        Traceback (most recent call last):
+        ...
+        TypeError: memoryview: casts are restricted to C-contiguous views
+        >>> CInt(b'1')
+        Traceback (most recent call last):
+        ...
+        ValueError: view is smaller than the CInt (4)
     """
 
     _cache_: tuple[OSFingerprint, Layout] | dict[OSFingerprint, Layout]
@@ -223,7 +241,7 @@ class PwnValue:
         elif isinstance(view, memoryview):
             self._view = view.cast('B')
         if len(view) < self._len:
-            raise ValueError(f'view is smaller than the struct ({self._len})')
+            raise ValueError(f'view is smaller than the {_type(self)} ({self._len})')
         if not hasattr(type(self), '_variable') or not type(self)._variable:
             # _variable attribute for composite types has been initialized
             # during _get_layout
@@ -297,9 +315,12 @@ class PwnValue:
                 self._view[:] = value._view[:]
             # For variable types
             elif len(self) > len(value):
-                self._view[:len(value)] = value._view[:]
+                self._view[: len(value)] = value._view[:]
             else:
-                self._view[:] = value._view[:len(self)]
+                self._view[:] = value._view[: len(self)]
+        elif isinstance(value, type(self)) and len(value) == len(self):
+            # still copy the type if strictly aligned with self
+            self._view[:] = value._view[:]
         else:
             return type(value)
         return None
@@ -367,7 +388,8 @@ class PwnValue:
 
     def _print_to_stream(self, s: TextIOBase, v: bool, indent: int) -> None:
         """
-        Recursively print composite itself into an IO stream.
+        Recursively print composite itself into an IO stream. This function is invoked
+        by ``repr`` and ``str`` to print the object into a string.
 
         .. important::
             Child class may implement this method to achieve customized object output.
@@ -491,3 +513,14 @@ class PwnValue:
             self._view[s] = data.ljust(s.stop - s.start, b'\x00')
             return True
         return False
+
+    def __getitem__(self, key: slice) -> bytes:
+        b = self._get_slice(key)
+        if b is not None:
+            return b
+        raise ValueError(f"'{_type(key)}' is not supported to access '{_type(self)}'")
+
+    def __setitem__(self, key: slice, value: BytesLike) -> None:
+        if self._set_slice(key, value):
+            return
+        raise ValueError(f"'{_type(key)}' is not supported to access '{_type(self)}'")

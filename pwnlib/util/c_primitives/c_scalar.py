@@ -14,6 +14,20 @@ from pwnlib.util.packing import unpack
 
 
 class CInt(PwnValue):
+    """
+    Represents ``int`` keyword in C. The scalar instance can hold a number, or
+    access the number through the underlying buffer with bitfield convention.
+
+    Arguments:
+        view: Existing memory view, generate memory view with given bytes, or create
+              a new buffer to hold the value.
+        ctx: The context when initializing the scalar. Set to ``None`` to capture
+             context when initializing.
+        bitfield: The bitfield description attached to the integer when constructing
+                  a struct. Note the checks are performed when calculating the layout
+                  of the struct, so the checks here should never be triggered.
+    """
+
     _bitfield: BitField | None
     """
     The bitfield this integer is placed in, or ``None`` if the whole integer is the
@@ -45,9 +59,11 @@ class CInt(PwnValue):
             raise ValueError(f'{bitstart+bitlen=} exceeds the integer range')
         self._bitfield = bitfield
 
-    def _get_value(self) -> int:
+    def _get_self(self) -> int:
         """
-        Read the integer on memory, narrowed down to the bitfield if there is one.
+        For integer types, user expects to get an ``int`` when accessing the member.
+        Note that as :py:class:`CBool` may hold 1 byte instead of 1 bit, so ``int``
+        should be returned instead of ``bool``.
         """
         word = self._unpack_view()
         bitfield = self._bitfield
@@ -55,15 +71,18 @@ class CInt(PwnValue):
             word = bitfield.extract(word)
         return word
 
-    def _get_self(self) -> int:
-        """
-        For integer types, user expects to get an ``int`` when accessing the member.
-        Note that as :py:class:`CBool` may hold 1 byte instead of 1 bit, so ``int``
-        should be returned instead of ``bool``.
-        """
-        return self._get_value()
-
     def _copy_from(self, value: Any) -> type[Any] | None:
+        """
+        Sets a variable with a buffer, an int, or an object of the same type.
+        :py:class:`CInt` obviously accepts integer to write into the underlying
+        buffer.
+
+        Arguments:
+            value: The object to set up current object buffer.
+
+        Returns:
+            ``None`` if succeeded, or the type of ``value``.
+        """
         if isinstance(value, int):
             bitfield = self._bitfield
             if bitfield is None:
@@ -80,13 +99,22 @@ class CInt(PwnValue):
         return Layout(4, align)
 
     def _print_to_stream(self, s: TextIOBase, _v: bool, _indent: int) -> None:
-        s.write(hex(self._get_value()))
+        s.write(hex(self._get_self()))
 
     def __int__(self) -> int:
         return self._get_self()
 
+    def __eq__(self, value: object, /) -> bool:
+        if isinstance(value, int):
+            return int(self) == value
+        return super().__eq__(value)
+
 
 class CChar(CInt):
+    """
+    Represents ``char`` keyword in C. The scalar instance can hold a number, or
+    access the number through the underlying buffer with bitfield convention.
+    """
     @classmethod
     def _calc_layout(cls, _: OSFingerprint) -> Layout:
         align = 1 if not hasattr(cls, '_align_') else cls._align_
@@ -103,9 +131,29 @@ class CChar(CInt):
             s.write(' ')
         s.write(repr(bytes(self._view[: self._len]))[1:])  # strips 'b'
 
+    def __eq__(self, value: object, /) -> bool:
+        if isinstance(value, str) and len(value.encode(errors='ignore')) == 1:
+            return bytes(self) == value.encode()
+        return super().__eq__(value)
+
 
 class CBool(CInt):
+    """
+    Represents ``bool`` keyword in C. The scalar instance can hold a number, or
+    access the number through the underlying buffer with bitfield convention.
+    """
     def _copy_from(self, value: Any) -> type[Any] | None:
+        """
+        Sets a variable with a buffer, a bool, or an object of the same type.
+        :py:class:`CBool` can accept a boolean and write ``1`` or ``0`` to the
+        underlying buffer.
+
+        Arguments:
+            value: The object to set up current object buffer.
+
+        Returns:
+            ``None`` if succeeded, or the type of ``value``.
+        """
         if isinstance(value, bool):
             return super()._copy_from(int(value))
         return super()._copy_from(value)
@@ -116,14 +164,23 @@ class CBool(CInt):
         return Layout(1, align)
 
     def _print_to_stream(self, s: TextIOBase, _v: bool, _indent: int) -> None:
-        word = self._get_value()
+        word = self._get_self()
         s.write(f'{word:#x} ({bool(word)})')
 
     def __bool__(self) -> bool:
         return bool(self._unpack_view())
 
+    def __eq__(self, value: object, /) -> bool:
+        if isinstance(value, bool):
+            return bool(self) == value
+        return super().__eq__(value)
+
 
 class CShort(CInt):
+    """
+    Represents ``short`` keyword in C. The scalar instance can hold a number, or
+    access the number through the underlying buffer with bitfield convention.
+    """
     @classmethod
     def _calc_layout(cls, _: OSFingerprint) -> Layout:
         align = 2 if not hasattr(cls, '_align_') else cls._align_
@@ -131,6 +188,10 @@ class CShort(CInt):
 
 
 class CLong(CInt):
+    """
+    Represents ``long`` keyword in C. The scalar instance can hold a number, or
+    access the number through the underlying buffer with bitfield convention.
+    """
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
         size = 4 if ctx.os != 'linux' else ctx.bits // 8
@@ -140,6 +201,10 @@ class CLong(CInt):
 
 
 class CLongLong(CInt):
+    """
+    Represents ``long long`` keyword in C. The scalar instance can hold a number, or
+    access the number through the underlying buffer with bitfield convention.
+    """
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
         align = 4 if ctx.arch == 'i386' and ctx.os != 'windows' else 8
@@ -148,6 +213,12 @@ class CLongLong(CInt):
 
 
 class CVoidP(CInt):
+    """
+    Represents any pointer in C. Since pointers can not be dereferenced here,
+    distinguishing different pointer types is meaningless. The scalar instance
+    can hold a number, or access the number through the underlying buffer with
+    bitfield convention.
+    """
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
         align = ctx.bits // 8 if not hasattr(cls, '_align_') else cls._align_
@@ -155,6 +226,10 @@ class CVoidP(CInt):
 
 
 class CWCharT(CInt):
+    """
+    Represents ``wchar_t`` keyword in C. The scalar instance can hold a number, or
+    access the number through the underlying buffer with bitfield convention.
+    """
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
         align = 2 if ctx.os == 'windows' else 4
@@ -165,6 +240,10 @@ class CWCharT(CInt):
 
 
 class CFloat(PwnValue):
+    """
+    Represents ``float`` keyword in C. The scalar instance can hold a number, or
+    access the number through the underlying buffer with bitfield convention.
+    """
     _desc_fmt_: str = 'f'
     _format: str
 
@@ -186,6 +265,17 @@ class CFloat(PwnValue):
         return struct.unpack(self._format, self._view[: self._len])[0]
 
     def _copy_from(self, value: Any) -> type[Any] | None:
+        """
+        Sets a variable with a buffer, a float, or an object of the same type.
+        :py:class:`CFloat` accepts a float and convert it to bytes with
+        :py:func:`struct.pack`, then write these bytes into the underlying buffer.
+
+        Arguments:
+            value: The object to set up current object buffer.
+
+        Returns:
+            ``None`` if succeeded, or the type of ``value``.
+        """
         if isinstance(value, int):
             value = float(value)
         if isinstance(value, float):
@@ -204,8 +294,17 @@ class CFloat(PwnValue):
     def __float__(self) -> float:
         return self._get_self()
 
+    def __eq__(self, value: object, /) -> bool:
+        if isinstance(value, float):
+            return float(self) == value
+        return super().__eq__(value)
+
 
 class CDouble(CFloat):
+    """
+    Represents ``double`` keyword in C. The scalar instance can hold a number, or
+    access the number through the underlying buffer with bitfield convention.
+    """
     _desc_fmt_: str = 'd'
 
     @classmethod
@@ -238,8 +337,14 @@ def mk_named_scalar(
         Generated new type.
 
     Examples:
-        >>> mk_named_scalar('pid_t', ScalarType.int, lambda self, s, v, i: s.write(repr(self._get_self())))()
-        0
+        >>> def print_pid(self, s: TextIOBase, v: bool, i: int) -> None:
+        ...     s.write(repr(int(self)))
+        ...
+        >>> pid_t = mk_named_scalar('pid_t', ScalarType.int, print_pid)
+        >>> pid = pid_t()
+        >>> pid._copy_from(1337)
+        >>> pid
+        1337
     """
     members: dict[str, Any] = {}
     if print_func:
