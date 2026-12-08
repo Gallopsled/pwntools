@@ -1,6 +1,7 @@
 import struct
+from collections.abc import Callable
 from io import TextIOBase
-from typing import Any, TypeVar
+from typing import Any, TypeVar, overload
 
 from pwnlib.util.c_primitives.c_base import (
     BitField,
@@ -55,6 +56,11 @@ class CInt(PwnValue):
         return word
 
     def _get_self(self) -> int:
+        """
+        For integer types, user expects to get an ``int`` when accessing the member.
+        Note that as :py:class:`CBool` may hold 1 byte instead of 1 bit, so ``int``
+        should be returned instead of ``bool``.
+        """
         return self._get_value()
 
     def _copy_from(self, value: Any) -> type[Any] | None:
@@ -70,13 +76,17 @@ class CInt(PwnValue):
 
     @classmethod
     def _calc_layout(cls, _: OSFingerprint) -> Layout:
-        return Layout(4, 4)
+        align = 4 if not hasattr(cls, '_align_') else cls._align_
+        return Layout(4, align)
 
     def _print_to_stream(self, s: TextIOBase, v: bool, _indent: int) -> None:
         _, sep, _ = PwnValue._print_setup[v]
         s.write(hex(self._get_value()))
         s.write(',')
         s.write(sep)
+
+    def __int__(self) -> int:
+        return self._get_self()
 
 
 class CChar(CInt):
@@ -93,7 +103,8 @@ class CChar(CInt):
 
     @classmethod
     def _calc_layout(cls, _: OSFingerprint) -> Layout:
-        return Layout(1, 1)
+        align = 1 if not hasattr(cls, '_align_') else cls._align_
+        return Layout(1, align)
 
     def _print_to_stream(self, s: TextIOBase, v: bool, indent: int) -> None:
         if self._bitfield is not None:
@@ -118,7 +129,8 @@ class CBool(CInt):
 
     @classmethod
     def _calc_layout(cls, _: OSFingerprint) -> Layout:
-        return Layout(1, 1)
+        align = 1 if not hasattr(cls, '_align_') else cls._align_
+        return Layout(1, align)
 
     def _print_to_stream(self, s: TextIOBase, v: bool, _indent: int) -> None:
         _, sep, _ = PwnValue._print_setup[v]
@@ -127,41 +139,49 @@ class CBool(CInt):
         s.write(',')
         s.write(sep)
 
+    def __bool__(self) -> bool:
+        return bool(self._unpack_view())
+
 
 class CShort(CInt):
     @classmethod
     def _calc_layout(cls, _: OSFingerprint) -> Layout:
-        return Layout(2, 2)
+        align = 2 if not hasattr(cls, '_align_') else cls._align_
+        return Layout(2, align)
 
 
 class CLong(CInt):
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
-        if ctx.os != 'linux':
-            return Layout(4, 4)
-        return Layout(ctx.bits // 8, ctx.bits // 8)
+        size = 4 if ctx.os != 'linux' else ctx.bits // 8
+        align = 4 if ctx.os != 'linux' else ctx.bits // 8
+        align = align if not hasattr(cls, '_align_') else cls._align_
+        return Layout(size, align)
 
 
 class CLongLong(CInt):
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
-        if ctx.arch == 'i386' and ctx.os != 'windows':
-            return Layout(8, 4)
-        return Layout(8, 8)
+        align = 4 if ctx.arch == 'i386' and ctx.os != 'windows' else 8
+        align = align if not hasattr(cls, '_align_') else cls._align_
+        return Layout(8, align)
 
 
 class CVoidP(CInt):
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
-        return Layout(ctx.bits // 8, ctx.bits // 8)
+        align = ctx.bits // 8 if not hasattr(cls, '_align_') else cls._align_
+        return Layout(ctx.bits // 8, align)
 
 
 class CWCharT(CInt):
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
+        align = 2 if ctx.os == 'windows' else 4
+        align = align if not hasattr(cls, '_align_') else cls._align_
         if ctx.os == 'windows':
-            return Layout(2, 2)  # Windows use UTF-16
-        return Layout(4, 4)  # Linux use UCS-4
+            return Layout(2, align)  # Windows use UTF-16
+        return Layout(4, align)  # Linux use UCS-4
 
 
 class CFloat(PwnValue):
@@ -180,6 +200,9 @@ class CFloat(PwnValue):
             self._format = f'>{self._desc_fmt_}'
 
     def _get_self(self) -> float:
+        """
+        Accessing float member should get a float.
+        """
         return struct.unpack(self._format, self._view[: self._len])[0]
 
     def _copy_from(self, value: Any) -> type[Any] | None:
@@ -192,7 +215,8 @@ class CFloat(PwnValue):
 
     @classmethod
     def _calc_layout(cls, _: OSFingerprint) -> Layout:
-        return Layout(4, 4)
+        align = 4 if not hasattr(cls, '_align_') else cls._align_
+        return Layout(4, align)
 
     def _print_to_stream(self, s: TextIOBase, v: bool, _indent: int) -> None:
         _, sep, _ = PwnValue._print_setup[v]
@@ -200,25 +224,65 @@ class CFloat(PwnValue):
         s.write(',')
         s.write(sep)
 
+    def __float__(self) -> float:
+        return self._get_self()
+
 
 class CDouble(CFloat):
     _desc_fmt_: str = 'd'
 
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
-        if ctx.arch == 'i386' and ctx.os != 'windows':
-            return Layout(8, 4)
-        return Layout(8, 8)
+        align = 4 if ctx.arch == 'i386' and ctx.os != 'windows' else 8
+        align = align if not hasattr(cls, '_align_') else cls._align_
+        return Layout(8, align)
 
 
 ScalarT = TypeVar('ScalarT', bound=PwnValue)
 
 
-def mk_named_scalar(name: str, parent: type[ScalarT]) -> type[ScalarT]:
-    return type(name, (parent,), {})
+def mk_named_scalar(
+    name: str,
+    parent: type[ScalarT],
+    print_func: Callable[[Any, TextIOBase, bool, int], None] | None = None,
+    align: int = 0,
+) -> type[ScalarT]:
+    """
+    Create a new named scalar type.
+
+    Arguments:
+        name: The name of the new scalar type.
+        parent: Parent type of the new type.
+        print_func: An optional function to tell how the type should be printed,
+                    overriding the original ``_print_to_stream``.
+        align: An optional specified alignment for the type.
+
+    Returns:
+        Generated new type.
+
+    Examples:
+        >>> mk_named_scalar('pid_t', ScalarType.int, lambda self, s, v, i: s.write(repr(self._get_self()) + '  '))()
+        0
+    """
+    members: dict[str, Any] = {}
+    if print_func:
+        members['_print_to_stream'] = print_func
+    if align:
+        members['_align_'] = align
+    return type(name, (parent,), members)
 
 
 class ScalarType:
+    """
+    This class lists basic C scalar types. Types from ``ctypes`` is not reliable
+    because on some archs, ``c_longlong is c_long``, which means we have no way to
+    distinguish it to calculate correct size when crossing architecture.
+    This class provides common aliases of types to help users write them easily.
+
+    The names are gathered by looking up keywords and including ``stdint.h`` and
+    ``stddef.h``.
+    """
+
     bool = mk_named_scalar('bool', CBool)
 
     char = mk_named_scalar('char', CChar)

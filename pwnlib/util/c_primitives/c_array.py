@@ -120,16 +120,19 @@ class CArray(CompositeType, Generic[CArrayItemT]):
         >>> vararr()
         Traceback (most recent call last):
         ...
-        BufferError: Allocating zero-length array
+        BufferError: The len of AnonymousCArray[int] is 0, view must not be empty
         >>> vararr(memoryview(b''))
         Traceback (most recent call last):
         ...
-        BufferError: Zero-length array has no writable memory
+        BufferError: The len of AnonymousCArray[int] is 0, view must not be empty
     """
 
     _type_: type[CArrayItemT]
     """
     The type of elements in array.
+
+    .. important::
+        Child class must fill this field.
     """
     _count_: int
     """
@@ -137,10 +140,9 @@ class CArray(CompositeType, Generic[CArrayItemT]):
     constructed with a ``memoryview``, and the length of that memoryview is not 0.
     An internal count will be calculated in that case so user still have bound
     restrictions when accessing elements.
-    """
-    _align_: int
-    """
-    Optional special align for the array.
+
+    .. important::
+        Child class must fill this field.
     """
     _int_size: int
     """
@@ -150,6 +152,15 @@ class CArray(CompositeType, Generic[CArrayItemT]):
     """
     How many elements does the CArray contains. This may be variable as
     ``_count_`` may be set to ``0`` to indicate a variable array.
+    """
+    _variable: bool
+    """
+    For :py:class:`CArray`, **variable** means the element count in array is
+    ``0``. E.g., ``int arr[0];``. For variable array, the actual length is
+    determined by the size of ``view``. If the internal type is variable,
+    then the element can access the view of :py:class:`CArray` starting from
+    its offset. This variable is injected when running
+    :py:meth:`CArray._calc_layout` first time.
     """
     _components: list[CArrayItemT]
 
@@ -161,12 +172,6 @@ class CArray(CompositeType, Generic[CArrayItemT]):
         if not hasattr(self, '_type_') or not hasattr(self, '_count_'):
             raise NotImplementedError('CArray subclass must define _type_ and _count_')
         super().__init__(view, ctx)
-        if self._len == 0:
-            if self._buf is not None:
-                raise BufferError('Allocating zero-length array')
-            if len(self._view) == 0:
-                raise BufferError('Zero-length array has no writable memory')
-        self._variable = type(self)._get_layout(self._ctx).size == 0
 
         layout = type(self)._type_._get_layout(self._ctx)
         self._int_size = layout.size
@@ -178,14 +183,21 @@ class CArray(CompositeType, Generic[CArrayItemT]):
             self._int_count = self._count_
 
         step = max(layout.align, layout.size)
-        self._components = [
-            self._type_(self._view[i * step : i * step + self._int_size])
-            for i in range(self._int_count)
-        ]
+        if hasattr(self._type_, '_variable') and self._type_._variable:
+            self._components = [
+                self._type_(self._view[i * step :]) for i in range(self._int_count)
+            ]
+        else:
+            self._components = [
+                self._type_(self._view[i * step : i * step + self._int_size])
+                for i in range(self._int_count)
+            ]
 
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
-        elem_layout = cls._type_._calc_layout(ctx)
+        if not hasattr(cls, '_variable'):
+            cls._variable = cls._count_ == 0
+        elem_layout = cls._type_._get_layout(ctx)
         align = cls._align_ if hasattr(cls, '_align_') else elem_layout.align
         size = cls._count_ * max(elem_layout.size, elem_layout.align)
         return Layout(size, align)
@@ -327,7 +339,7 @@ def mk_anonymous_cchararray(count: int) -> type[CCharArray]:
 
     Examples:
         >>> from pwnlib.util.c_primitives import *
-        >>> mk_anonymous_cchararray(5)(memoryview(b'hello'))
+        >>> mk_anonymous_cchararray(5)(memoryview(b'hello world'))
         <68 65 6c 6c 6f  |hello|>
     """
     fields: dict[str, Any] = {'_type_': ScalarType.char, '_count_': count}

@@ -9,8 +9,15 @@ class CompositeType(PwnValue):
     """
     The base class of ``CStruct``, ``CArray`` and ``CUnion``.
     """
-    _align_: int
     _variable: bool
+    """
+    Only composite type can be variable-length. This is injected into class
+    when running ``_calc_layout``.
+    """
 
     def _get_self(self: CompositeT) -> CompositeT:
+        """
+        For composite types, as they are containers, so themselves should be
+        returned for further dot accesses.
+        """
         return self

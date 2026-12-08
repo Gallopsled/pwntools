@@ -1,4 +1,5 @@
 from collections import OrderedDict
+from dataclasses import field
 from io import TextIOBase
 from typing import Any, overload
 
@@ -76,8 +77,22 @@ class CUnion(CompositeType):
     _fields_: list[tuple[str, PwnType]]
     """
     A ``list`` of types in the union. The type is described in a ``tuple``, the first
-    element is member name, and the secone one is member type. Note that bitfield is
-    not supported.
+    element is member name, and the secone one is member type.
+
+    .. note::
+        Bitfield is not supported for :py:class:`CUnion` yet, if you do have this
+        kind of niche demand, please file an issue.
+
+    .. important::
+        Child class must fill this field.
+    """
+    _variable: bool
+    """
+    For :py:class:`CUnion`, **variable** means every member in the union is variable.
+    For variable union, the actual length is determined by the size of ``view``.
+    If the internal field is variable, the field can access the ``view`` of
+    :py:class:`CUnion`. This variable is injected when running
+    :py:meth:`CUnion._calc_layout` first time.
     """
     _components: OrderedDict[str, PwnValue]
 
@@ -95,13 +110,19 @@ class CUnion(CompositeType):
             field_t = field[1]
             layout = field_t._get_layout(self._ctx)
             size = layout.size
-            if issubclass(field_t, CArray) and layout.size == 0:
+            if hasattr(field_t, '_variable') and field_t._variable:
                 size = self._len
             self._components[field[0]] = field_t(self._view[:size])
 
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
-        elem_layouts = [field[1]._calc_layout(ctx) for field in cls._fields_]
+        elem_layouts = [field[1]._get_layout(ctx) for field in cls._fields_]
+        if not hasattr(cls, '_variable'):
+            # after variable is injected into fields
+            cls._variable = all(
+                hasattr(field[1], '_variable') and field[1]._variable
+                for field in cls._fields_
+            )
         if hasattr(cls, '_align_'):
             align = cls._align_
         else:
@@ -176,9 +197,15 @@ class CUnion(CompositeType):
         s.write(separator)
 
 
-def mk_anonymous_cunion(fields: list[tuple[str, PwnType]]) -> type[CUnion]:
+def mk_anonymous_cunion(
+    fields: list[tuple[str, PwnType]], align: int = 0,
+) -> type[CUnion]:
     """
     Factory function to generate an anonymous ``CUnion``.
+
+    Arguments:
+        fields: The field definitions contained by the union.
+        align: An optional specified alignment for the union.
 
     Examples:
         >>> from pwnlib.util.c_primitives import *
@@ -188,4 +215,7 @@ def mk_anonymous_cunion(fields: list[tuple[str, PwnType]]) -> type[CUnion]:
           y = 0x0 '\\x00',
         }
     """
-    return type('AnonymousCUnion', (CUnion,), {'_fields_': fields})
+    members: dict[str, Any] = {'_fields_': fields}
+    if align:
+        members['_align_'] = align
+    return type('AnonymousCUnion', (CUnion,), members)
