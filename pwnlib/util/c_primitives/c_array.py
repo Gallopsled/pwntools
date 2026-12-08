@@ -67,7 +67,7 @@ class CArray(CompositeType, Generic[CArrayItemT]):
         >>> arr[2:6]
         b'7\x13\x00\xde'
         >>> arr[1]
-        0xbeadde00
+        3199065600
         >>> arr[1] == arr[-3]
         True
 
@@ -185,13 +185,12 @@ class CArray(CompositeType, Generic[CArrayItemT]):
         self._int_size = layout.size
         step = _align_up(layout.size, layout.align)
         if self._variable:
-            self._len = len(self._view)
             self._int_count = self._len // step
         else:
             self._int_count = self._count_
 
         step = max(layout.align, layout.size)
-        if hasattr(self._type_, '_variable') and self._type_._variable:
+        if '_variable' in self._type_.__dict__ and self._type_._variable:
             self._components = [
                 self._type_(self._view[i * step :], self._ctx)
                 for i in range(self._int_count)
@@ -204,7 +203,7 @@ class CArray(CompositeType, Generic[CArrayItemT]):
 
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
-        if not hasattr(cls, '_variable'):
+        if '_variable' not in cls.__dict__:
             cls._variable = cls._count_ == 0
         elem_layout = cls._type_._get_layout(ctx)
         align = cls._align_ if hasattr(cls, '_align_') else elem_layout.align
@@ -224,7 +223,7 @@ class CArray(CompositeType, Generic[CArrayItemT]):
                 idx += self._int_count
             if idx >= self._int_count or idx < 0:
                 raise IndexError(f'Illegal index on elements')
-            return self._components[idx]
+            return self._components[idx]._get_self()
         return super().__getitem__(key)
 
     @overload
@@ -259,6 +258,9 @@ class CArray(CompositeType, Generic[CArrayItemT]):
     def _print_to_stream(self, s: TextIOBase, v: bool, indent: int) -> None:
         step, separator, opening_separator = PwnValue._print_setup[v]
         s.write('[')
+        if self._int_count == 0:
+            s.write(']')
+            return
         s.write(opening_separator)
         indent += step
         w = len(str(self._int_count))

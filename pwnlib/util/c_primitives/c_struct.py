@@ -243,7 +243,7 @@ class CStruct(CompositeType):
             off = self._int_offsets[name]
             size = field_type._get_layout(self._ctx).size
             view = self._view[off : off + size]
-            if hasattr(field_type, '_variable') and field_type._variable:
+            if '_variable' in field_type.__dict__ and field_type._variable:
                 self._components[name] = field_type(self._view[off:], self._ctx)
             elif (bitfield := layout.bitfields.get(name)) is not None:
                 assert issubclass(field_type, CInt)
@@ -323,11 +323,11 @@ class CStruct(CompositeType):
             # struct { long x:4; int y:8; } may lead to size decrease
             size = max(size, _align_up(offset + layout.size, int_align))
             struct_align = max(struct_align, layout.align)
-            is_variable = hasattr(field_type, '_variable') and field_type._variable
+            is_variable = '_variable' in field_type.__dict__ and field_type._variable
 
-        if struct_align == 0:
+        if not offsets:
             raise ValueError('No effective field in the struct')
-        if not hasattr(cls, '_variable'):
+        if '_variable' not in cls.__dict__:
             cls._variable = is_variable
         align = cls._align_ if hasattr(cls, '_align_') else min(struct_align, max_align)
         return Layout(_align_up(size, align), align, offsets, bitfields)
@@ -376,7 +376,7 @@ class CStruct(CompositeType):
     def __iter__(self) -> Iterator[str]:
         return iter(self._components)
 
-    def __reversed(self) -> Iterator[str]:
+    def __reversed__(self) -> Iterator[str]:
         return reversed(self._components)
 
     def __contains__(self, item: str) -> bool:
