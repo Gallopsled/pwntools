@@ -1,4 +1,5 @@
 from collections import OrderedDict
+from collections.abc import Iterator
 from dataclasses import field
 from io import TextIOBase
 from typing import Any, overload
@@ -6,9 +7,9 @@ from typing import Any, overload
 from pwnlib.util.c_primitives.c_array import CArray
 from pwnlib.util.c_primitives.c_base import (
     BytesLike,
-    PwnType,
     Layout,
     OSFingerprint,
+    PwnType,
     PwnValue,
     _align_up,
     _type,
@@ -23,6 +24,14 @@ class CUnion(CompositeType):
     ``dict``. E.g., to access ``sival_int`` in a ``sigval`` instance, one can write
     ``val.sival_int`` or ``val['sival_int']``. To get bytes representation of
     ``sival_int``, write ``val[:4]``. See examples below.
+
+    Arguments:
+        view: Pass an existing memory view so that variables will be placed on that
+              region of memory later, or ``None`` to allocate a new region of memory
+              to place variables. Passing ``str`` or ``bytes`` is equivalent to
+              passing the underlying memoryview.
+        ctx: The context when initializing structure. Set to ``None`` to capture
+             context when initializing.
 
     Examples:
         >>> from pwnlib.util.c_primitives import *
@@ -63,7 +72,7 @@ class CUnion(CompositeType):
         >>> xu[0] = b'123'
         Traceback (most recent call last):
         ...
-        ValueError: Can not access struct with 'int' subscript
+        ValueError: 'int' is not supported to access 'XU'
         >>> xu[-99:] = b'123'
         Traceback (most recent call last):
         ...
@@ -112,7 +121,7 @@ class CUnion(CompositeType):
             size = layout.size
             if hasattr(field_t, '_variable') and field_t._variable:
                 size = self._len
-            self._components[field[0]] = field_t(self._view[:size])
+            self._components[field[0]] = field_t(self._view[:size], self._ctx)
 
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
@@ -155,14 +164,9 @@ class CUnion(CompositeType):
     def __getitem__(self, key: str) -> Any: ...
 
     def __getitem__(self, key: Any) -> Any:
-        b = self._get_slice(key)
-        if b is not None:
-            return b
-
         if isinstance(key, str):
             return getattr(self, key)
-
-        raise ValueError(f"Can not access struct with '{_type(key)}' subscript")
+        return super().__getitem__(key)
 
     @overload
     def __setitem__(self, key: slice, value: BytesLike) -> None: ...
@@ -171,14 +175,19 @@ class CUnion(CompositeType):
     def __setitem__(self, key: str, value: Any) -> None: ...
 
     def __setitem__(self, key: Any, value: Any) -> None:
-        if self._set_slice(key, value):
-            return
-
         if isinstance(key, str):
             setattr(self, key, value)
-            return
+            return None
+        return super().__setitem__(key, value)
 
-        raise ValueError(f"Can not access struct with '{_type(key)}' subscript")
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._components)
+
+    def __reversed__(self) -> Iterator[str]:
+        return reversed(self._components)
+
+    def __contains__(self, item: str) -> bool:
+        return item in self._components
 
     def _print_to_stream(self, s: TextIOBase, v: bool, indent: int) -> None:
         step, separator, opening_separator = PwnValue._print_setup[v]

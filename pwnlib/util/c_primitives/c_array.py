@@ -12,7 +12,7 @@ from pwnlib.util.c_primitives.c_base import (
     _type,
 )
 from pwnlib.util.c_primitives.c_composite import CompositeType
-from pwnlib.util.c_primitives.c_scalar import CChar, ScalarType
+from pwnlib.util.c_primitives.c_scalar import CChar, CFloat, CInt, ScalarType
 from pwnlib.util.packing import unpack
 
 
@@ -22,6 +22,14 @@ class CArray(CompositeType, Generic[CArrayItemT]):
     accessed with ``int`` subscript. ``slice`` is used to access underlying memory view
     object. E.g., for the definition above, write ``arr[1]`` to access second element,
     or write ``arr[4:8]`` to get bytes representation of second element.
+
+    Arguments:
+        view: Pass an existing memory view so that variables will be placed on that
+              region of memory later, or ``None`` to allocate a new region of memory
+              to place variables. Passing ``str`` or ``bytes`` is equivalent to
+              passing the underlying memoryview.
+        ctx: The context when initializing structure. Set to ``None`` to capture
+             context when initializing.
 
     Examples:
         A named array with 4 ints:
@@ -185,11 +193,12 @@ class CArray(CompositeType, Generic[CArrayItemT]):
         step = max(layout.align, layout.size)
         if hasattr(self._type_, '_variable') and self._type_._variable:
             self._components = [
-                self._type_(self._view[i * step :]) for i in range(self._int_count)
+                self._type_(self._view[i * step :], self._ctx)
+                for i in range(self._int_count)
             ]
         else:
             self._components = [
-                self._type_(self._view[i * step : i * step + self._int_size])
+                self._type_(self._view[i * step : i * step + self._int_size], self._ctx)
                 for i in range(self._int_count)
             ]
 
@@ -209,9 +218,6 @@ class CArray(CompositeType, Generic[CArrayItemT]):
     def __getitem__(self, key: int) -> CArrayItemT: ...
 
     def __getitem__(self, key: Any) -> bytes | CArrayItemT:
-        b = self._get_slice(key)
-        if b is not None:
-            return b
         if isinstance(key, int):
             idx = key
             if idx < 0:
@@ -219,7 +225,7 @@ class CArray(CompositeType, Generic[CArrayItemT]):
             if idx >= self._int_count or idx < 0:
                 raise IndexError(f'Illegal index on elements')
             return self._components[idx]
-        raise ValueError(f"Can not access struct with '{_type(key)}' subscript")
+        return super().__getitem__(key)
 
     @overload
     def __setitem__(self, key: slice, value: BytesLike) -> None: ...
@@ -228,9 +234,6 @@ class CArray(CompositeType, Generic[CArrayItemT]):
     def __setitem__(self, key: int, value: Any) -> None: ...
 
     def __setitem__(self, key: Any, value: Any) -> None:
-        if self._set_slice(key, value):
-            return
-
         if isinstance(key, int):
             idx = key
             if idx < 0:
@@ -241,12 +244,17 @@ class CArray(CompositeType, Generic[CArrayItemT]):
             if typ is not None:
                 expected = self._type_
                 raise ValueError(f"Can't set {_type(expected)} with {_type(typ)}")
-            return
-
-        raise ValueError(f"Can not access array with '{_type(key)}' subscript")
+            return None
+        return super().__setitem__(key, value)
 
     def __iter__(self) -> Iterator[CArrayItemT]:
         return iter(self._components)
+
+    def __reversed__(self) -> Iterator[CArrayItemT]:
+        return reversed(self._components)
+
+    def __contains__(self, item: Any) -> bool:
+        return any(item == e for e in self._components)
 
     def _print_to_stream(self, s: TextIOBase, v: bool, indent: int) -> None:
         step, separator, opening_separator = PwnValue._print_setup[v]

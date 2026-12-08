@@ -1,4 +1,5 @@
 from collections import OrderedDict
+from collections.abc import Iterator
 from io import TextIOBase
 from typing import Any, overload
 
@@ -8,9 +9,9 @@ from pwnlib.util.c_primitives.c_base import (
     BitField,
     BitFieldType,
     BytesLike,
-    PwnType,
     Layout,
     OSFingerprint,
+    PwnType,
     PwnValue,
     _align_up,
     _type,
@@ -25,6 +26,14 @@ class CStruct(CompositeType):
     E.g., to access flags in a FILE struct instance one can write ``file._flags`` or
     ``file['_flags']``. To get bytes representation of flags, write ``file[:4]``.
     See examples below.
+
+    Arguments:
+        view: Pass an existing memory view so that variables will be placed on that
+              region of memory later, or ``None`` to allocate a new region of memory
+              to place variables. Passing ``str`` or ``bytes`` is equivalent to
+              passing the underlying memoryview.
+        ctx: The context when initializing structure. Set to ``None`` to capture
+             context when initializing.
 
     Examples:
 
@@ -171,8 +180,7 @@ class CStruct(CompositeType):
 
     To support bitfield in C, the second element, member type, can be a tuple consisting
     of a :class:`pwnlib.util.c_primitives.ScalarType` and an ``int`` to indicate how
-    many bits the member takes. Alternatively, you can use ``@`` on a ``ScalarType`` to
-    simplify bitfield representation like ``(ScalarType.int, 24)``.
+    many bits the member takes. For instance,  ``(ScalarType.int, 24)``.
 
     .. note::
         Bitfield size is inconsistent with compilers, e.g. ``int : 24``, which should
@@ -349,13 +357,9 @@ class CStruct(CompositeType):
     def __getitem__(self, key: str) -> Any: ...
 
     def __getitem__(self, key: Any) -> Any:
-        b = self._get_slice(key)
-        if b is not None:
-            return b
         if isinstance(key, str):
             return getattr(self, key)
-
-        raise ValueError(f"Can not access struct with '{_type(key)}' subscript")
+        return super().__getitem__(key)
 
     @overload
     def __setitem__(self, key: slice, value: BytesLike) -> None: ...
@@ -364,14 +368,19 @@ class CStruct(CompositeType):
     def __setitem__(self, key: str, value: Any) -> None: ...
 
     def __setitem__(self, key: Any, value: Any) -> None:
-        if self._set_slice(key, value):
-            return
-
         if isinstance(key, str):
             setattr(self, key, value)
-            return
+            return None
+        return super().__setitem__(key, value)
 
-        raise ValueError(f"Can not access struct with '{_type(key)}' subscript")
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._components)
+
+    def __reversed(self) -> Iterator[str]:
+        return reversed(self._components)
+
+    def __contains__(self, item: str) -> bool:
+        return item in self._components
 
     def offsetof(self, field_name: str) -> int:
         """
@@ -431,6 +440,7 @@ class CStruct(CompositeType):
 
 def mk_anonymous_cstruct(
     fields: list[tuple[str, PwnType] | tuple[str, PwnType, int, int]],
+    packed: bool = False,
     align: int = 0,
 ) -> type[CStruct]:
     """
@@ -438,16 +448,19 @@ def mk_anonymous_cstruct(
 
     Arguments:
         fields: The field definitions contained by the struct.
+        packed: Is the struct packed.
         align: An optional specified alignment for the struct.
 
     Examples:
-        >>> from pwnlib.util.c_primitives import *
+        >>> from pwnlib.util.c_primitives import mk_anonymous_cstruct, ScalarType
         >>> mk_anonymous_cstruct([('aaa', ScalarType.int)])()
         {
           +0x0 aaa = 0x0,
         }
     """
     members: dict[str, Any] = {'_fields_': fields}
+    if packed:
+        members['_packed_'] = True
     if align:
         members['_align_'] = align
     return type('AnonymousCStruct', (CStruct,), members)

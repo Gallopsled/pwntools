@@ -18,6 +18,14 @@ class CEnum(PwnValue):
     r"""
     Base type of a C enum. This can be used to beautify struct output.
 
+    Arguments:
+        view: Pass an existing memory view so that variables will be placed on that
+              region of memory later, or ``None`` to allocate a new region of memory
+              to place variables. Passing ``str`` or ``bytes`` is equivalent to
+              passing the underlying memoryview.
+        ctx: The context when initializing structure. Set to ``None`` to capture
+             context when initializing.
+
     Examples:
         >>> from pwnlib.util.c_primitives import *
         >>> from enum import IntEnum
@@ -64,7 +72,11 @@ class CEnum(PwnValue):
         Child class must fill this field.
     """
 
-    def __init__(self, view: BytesLike | memoryview | None = None, ctx: OSFingerprint | None = None) -> None:
+    def __init__(
+        self,
+        view: BytesLike | memoryview | None = None,
+        ctx: OSFingerprint | None = None,
+    ) -> None:
         if not hasattr(self, '_size_type_') or not hasattr(self, '_disp_type_'):
             msg = 'CEnum subclass must define _size_type_ and _disp_type_'
             raise NotImplementedError(msg)
@@ -81,25 +93,22 @@ class CEnum(PwnValue):
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
         return cls._size_type_._get_layout(ctx)
 
-    def __getitem__(self, key: slice) -> bytes:
-        b = self._get_slice(key)
-        if b is not None:
-            return b
-        raise ValueError(f"'{_type(key)}' is not supported to access '{_type(self)}'")
-
-    def __setitem__(self, key: slice, value: BytesLike) -> None:
-        if self._set_slice(key, value):
-            return
-        raise ValueError(f"'{_type(key)}' is not supported to access '{_type(self)}'")
-
     def _copy_from(self, value: Any) -> type[Any] | None:
-        typ = super()._copy_from(value)
-        if typ is None:
-            return typ
+        """
+        Sets a variable with a buffer, an int, or an object of the same type.
+        Because :py:class:`CEnum` or :py:class:`CFlag` is just a container to
+        hold an integer, ``int`` is acceptable.
+
+        Arguments:
+            value: The object to set up current object buffer.
+
+        Returns:
+            ``None`` if succeeded, or the type of ``value``.
+        """
         if isinstance(value, int):
-            self._view[:] = pack(value, self._len * 8)
+            self._pack_view(value)
             return None
-        return typ
+        return super()._copy_from(value)
 
     def __int__(self) -> int:
         return self._unpack_view()
