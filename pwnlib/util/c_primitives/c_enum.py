@@ -10,7 +10,7 @@ from pwnlib.util.c_primitives.c_base import (
     PwnValue,
     _type,
 )
-from pwnlib.util.c_primitives.c_scalar import ScalarType
+from pwnlib.util.c_primitives.c_scalar import CInt, ScalarType
 from pwnlib.util.packing import pack, unpack
 
 
@@ -46,14 +46,22 @@ class CEnum(PwnValue):
         True
     """
 
-    _size_type_: PwnType
+    _size_type_: type[CInt]
     """
-    Defines how many bytes this enum takes.
+    Defines how many bytes this enum takes. For enums marked with ``packed``,
+    selected a minimum integer which can hold all values instead of the default
+    ``int``.
+
+    .. important::
+        Child class must fill this field.
     """
     _disp_type_: type[IntEnum] | type[IntFlag]
     """
     The internal ``IntEnum`` type for display. When accessing the ``CEnum``, a new
     ``IntEnum`` will be initialized to resolve the value on the memory.
+
+    .. important::
+        Child class must fill this field.
     """
 
     def __init__(self, view: BytesLike | memoryview | None = None, ctx: OSFingerprint | None = None) -> None:
@@ -63,11 +71,15 @@ class CEnum(PwnValue):
         super().__init__(view, ctx)
 
     def _get_self(self) -> int:
+        """
+        Enums or flags are actually ``int``, so when they are accessed, return
+        the unpacked value.
+        """
         return self._unpack_view()
 
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
-        return cls._size_type_._calc_layout(ctx)
+        return cls._size_type_._get_layout(ctx)
 
     def __getitem__(self, key: slice) -> bytes:
         b = self._get_slice(key)
@@ -144,14 +156,20 @@ class CFlag(CEnum):
         '02'
     """
 
-    _size_type_: PwnType
+    _size_type_: type[CInt]
     """
     Defines how many bytes this flag takes.
+
+    .. important::
+        Child class must fill this field.
     """
     _disp_type_: type[IntFlag]
     """
     The internal ``IntFlag`` type for display. When accessing the ``CFlag``, a new
     ``IntFlag`` will be initialized to resolve the value on the memory.
+
+    .. important::
+        Child class must fill this field.
     """
 
     def _print_to_stream(self, s: TextIOBase, v: bool, _indent: int) -> None:

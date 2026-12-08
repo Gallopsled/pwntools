@@ -182,12 +182,29 @@ class CStruct(CompositeType):
         bitfields holds.
 
     Please refer to :class:`pwnlib.util.c_primitives.CStruct` for examples.
+
+    .. important::
+        Child class must fill this field.
+    """
+    _variable: bool
+    """
+    For :py:class:`CStruct`, **variable** means the trailing field is variable.
+    For variable struct, the actual length is determined by the size of ``view``.
+    If the internal field is variable, the field can access the view of
+    :py:class:`CStruct` starting from its offset. This variable is injected when
+    running :py:meth:`CStruct._calc_layout` first time.
     """
     _components: OrderedDict[str, PwnValue]
-    _len: int
     _int_offsets: dict[str, int]
-    _align_: int
     _packed_: bool = False
+    """
+    Determine if a struct is a ``packed`` struct (force setting internal alignment
+    and external alignment to ``1``). If you have the niche demand to implement
+    ``pack`` (``#pragma pack(2)``, for example), please file an issue.
+
+    .. important::
+        Child class may set the value to ``True`` to indicate a packed struct.
+    """
 
     def __init__(
         self,
@@ -211,20 +228,20 @@ class CStruct(CompositeType):
                 # anonymous bitfields only reserve room in the layout, they hold no
                 # value on their own
                 continue
-            declared_t = field[1]
-            field_t: PwnType = (
-                declared_t[0] if isinstance(declared_t, tuple) else declared_t
+            field_desc = field[1]
+            field_type: PwnType = (
+                field_desc[0] if isinstance(field_desc, tuple) else field_desc
             )
             off = self._int_offsets[name]
-            size = field_t._get_layout(self._ctx).size
+            size = field_type._get_layout(self._ctx).size
             view = self._view[off : off + size]
-            if issubclass(field_t, CArray) and size == 0:
-                self._components[name] = field_t(self._view[off:], self._ctx)
+            if hasattr(field_type, '_variable') and field_type._variable:
+                self._components[name] = field_type(self._view[off:], self._ctx)
             elif (bitfield := layout.bitfields.get(name)) is not None:
-                assert issubclass(field_t, CInt)
-                self._components[name] = field_t(view, self._ctx, bitfield)
+                assert issubclass(field_type, CInt)
+                self._components[name] = field_type(view, self._ctx, bitfield)
             else:
-                self._components[name] = field_t(view, self._ctx)
+                self._components[name] = field_type(view, self._ctx)
 
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
@@ -233,17 +250,19 @@ class CStruct(CompositeType):
         offsets: dict[str, int] = {}
         bitfields: dict[str, BitField] = {}
 
-        max_align = 1 if cls._packed_ else 0x100  # larger than any alignment
+        is_variable = False
+        max_align = 1 if cls._packed_ else 0x100000  # larger than any alignment
         bitstart = 0
         # offset of the integer which holds the bitfields being placed
         bitfield_offset = 0
         is64b = ctx.bits == 64
         for field in cls._fields_:
-            declared_t = field[1]
-            if isinstance(declared_t, type):
+            field_desc = field[1]
+            if isinstance(field_desc, type):
                 # not bitfield
+                field_type = field_desc
                 bitstart = 0
-                layout = declared_t._get_layout(ctx)
+                layout = field_type._get_layout(ctx)
                 int_align = min(layout.align, max_align)
                 if len(field) == 4:
                     offset = field[2] if is64b else field[3]
@@ -251,11 +270,11 @@ class CStruct(CompositeType):
                     offset = _align_up(size, int_align)
                 offsets[field[0]] = offset
 
-            elif isinstance(declared_t, tuple):
+            elif isinstance(field_desc, tuple):
                 # bitfield
-                bitlen = declared_t[1]
-                field_t = declared_t[0]
-                layout = field_t._get_layout(ctx)
+                bitlen = field_desc[1]
+                field_type = field_desc[0]
+                layout = field_type._get_layout(ctx)
                 int_align = min(layout.align, max_align)
                 max_bitlen = layout.size * 8
                 # fmt: off
@@ -266,7 +285,7 @@ class CStruct(CompositeType):
                                          "new field")
                     bitstart = 0
                     continue
-                if not issubclass(field_t, CInt):
+                if not issubclass(field_type, CInt):
                     raise ValueError('Only integer type supports bitfield')
                 if bitlen > max_bitlen or bitlen < 0:
                     raise ValueError(f"Field '{field[0]}' takes bits"
@@ -296,10 +315,13 @@ class CStruct(CompositeType):
             # struct { long x:4; int y:8; } may lead to size decrease
             size = max(size, _align_up(offset + layout.size, int_align))
             struct_align = max(struct_align, layout.align)
+            is_variable = hasattr(field_type, '_variable') and field_type._variable
 
         if struct_align == 0:
             raise ValueError('No effective field in the struct')
-        align = min(struct_align, max_align)
+        if not hasattr(cls, '_variable'):
+            cls._variable = is_variable
+        align = cls._align_ if hasattr(cls, '_align_') else min(struct_align, max_align)
         return Layout(_align_up(size, align), align, offsets, bitfields)
 
     def __setattr__(self, name: str, value: Any, /) -> None:
@@ -408,9 +430,14 @@ class CStruct(CompositeType):
 
 def mk_anonymous_cstruct(
     fields: list[tuple[str, PwnType] | tuple[str, PwnType, int, int]],
+    align: int = 0,
 ) -> type[CStruct]:
     """
     Factory function to generate an anonymous ``CStruct``.
+
+    Arguments:
+        fields: The field definitions contained by the struct.
+        align: An optional specified alignment for the struct.
 
     Examples:
         >>> from pwnlib.util.c_primitives import *
@@ -419,4 +446,7 @@ def mk_anonymous_cstruct(
           +0x0 aaa = 0x0,
         }
     """
-    return type('AnonymousCStruct', (CStruct,), {'_fields_': fields})
+    members: dict[str, Any] = {'_fields_': fields}
+    if align:
+        members['_align_'] = align
+    return type('AnonymousCStruct', (CStruct,), members)

@@ -39,6 +39,9 @@ def _type(o: Any) -> str:
 
 
 def _align_up(n: int, align: int) -> int:
+    """
+    A convenient function to align up ``n`` to the ``align`` boundary.
+    """
     return (n + align - 1) // align * align
 
 
@@ -55,6 +58,10 @@ and ``stddef.h``.
 
 @dataclass(slots=True, frozen=True)
 class OSFingerprint:
+    """
+    A simple dataclass to capture the context when initializing structures.
+    """
+
     arch: str
     os: str
     bits: int
@@ -108,6 +115,11 @@ class BitField:
 
 @dataclass(match_args=False, slots=True)
 class Layout:
+    """
+    A simple dataclass to record the layout of a type. Then the type will cache
+    the layout to speed up later access.
+    """
+
     size: int
     """
     How many bytes does the type occupies.
@@ -151,42 +163,41 @@ class PwnValue:
         ValueError: ``sizeof(view)`` is less than the size of the struct.
     """
 
-    _32_size_cache_: int
-    """
-    32-bit composite type size. This field is automatically assigned when initializing
-    a composite type instance.
-    """
-    _64_size_cache_: int
-    """
-    64-bit composite type size. This field is automatically assigned when initializing
-    a composite type instance.
-    """
-    _32_align_cache_: int
-    """
-    32-bit composite type align. This field is automatically assigned when initializing
-    a composite type instance, but if you want to override alignment, e.g., setting a
-    type as ``packed``, set it to ``1`` when implementing the class.
-    """
-    _64_align_cache_: int
-    """
-    64-bit composite type align. This field is automatically assigned when initializing
-    a composite type instance, but if you want to override alignment, e.g., setting a
-    type as ``packed``, set it to ``1`` when implementing the class.
-    """
     _cache_: tuple[OSFingerprint, Layout] | dict[OSFingerprint, Layout]
     """
     Layout cache for each target (``context.arch`` + ``context.os``). For
     single context, cache is stored as a tuple; when looking up second
     context, the cache expands to a ``dict``.
     """
+    _align_: int
+    """
+    Optional specific alignment for the type itself. (Not for inner types.)
+    Leave it unset to follow default compiler behavior.
+
+    .. important::
+        Child class may fill this field to override default alignment.
+    """
+    _variable: bool
+    """
+    Only composite types can be variable.
+    """
     _buf: bytearray | None
     _view: memoryview
     _len: int
-    _align: int
     _ctx: OSFingerprint
 
     @staticmethod
     def _get_fingerprint(ctx: OSFingerprint | None) -> OSFingerprint:
+        """
+        Normalize context environment when initializing ``PwnValue`` instances
+        to ensure the structure layout of types is expected.
+
+        Arguments:
+            ctx: Given context fingerprint or capture from current context.
+
+        Returns:
+            The context layout should bind to.
+        """
         if ctx is None:
             return OSFingerprint(context.arch, context.os, context.bits, context.endian)
         return ctx
@@ -199,7 +210,8 @@ class PwnValue:
         self._ctx = PwnValue._get_fingerprint(ctx)
         layout = type(self)._get_layout(self._ctx)
         self._len = layout.size
-        self._align = layout.align
+        if self._len == 0 and (view is None or len(view) == 0):
+            raise BufferError(f'The len of {_type(self)} is 0, view must not be empty')
         if view is None:
             self._buf = bytearray(self._len)
             self._view = memoryview(self._buf)
@@ -212,17 +224,50 @@ class PwnValue:
             self._view = view.cast('B')
         if len(view) < self._len:
             raise ValueError(f'view is smaller than the struct ({self._len})')
+        if not hasattr(type(self), '_variable') or not type(self)._variable:
+            # _variable attribute for composite types has been initialized
+            # during _get_layout
+            self._view = self._view[: self._len]
 
     def _get_self(self) -> Any:
+        """
+        Return another object when accessing the member in some composite type.
+        For example, user defines a ``long`` type in an array named ``arr``,
+        then user expected to get the value of ``int(arr[0])`` instead of
+        a :py:class:`pwnlib.util.c_primitives.CInt` instance.
+
+        .. hint::
+            Child class should implement this method to define what to return when
+            the element is accessed.
+        """
         raise NotImplementedError
 
     def _unpack_view(self, size: int | None = None, start: int = 0) -> int:
+        """
+        Use :py:func:`pwnlib.util.packing.unpack` to unpack the memory view.
+
+        Arguments:
+            size: How many bytes to unpack.
+            start: The offset in the memory view to unpack.
+
+        Returns:
+            The number unpacked from the memory view.
+        """
         if size is None:
             size = self._len
         buf = bytes(self._view[start : start + size])
         return unpack(buf, size * 8, endianness=self._ctx.endian)
 
     def _pack_view(self, value: int, size: int | None = None, start: int = 0) -> None:
+        """
+        Use :py:func:`pwnlib.util.packing.pack` to pack the memory view with
+        given number.
+
+        Arguments:
+            value: The number to pack into memory view.
+            size: How many bytes to pack.
+            start: The offset in the memory view to pack.
+        """
         if size is None:
             size = self._len
         word = pack(value, size * 8, endianness=self._ctx.endian)
@@ -231,6 +276,10 @@ class PwnValue:
     def _copy_from(self, value: Any) -> type[Any] | None:
         """
         Sets a variable with a buffer, or an object of the same type.
+
+        .. important::
+            Child class may extend this method to allow more ``value`` types,
+            for example, ``int``. See :py:mod:`pwnlib.util.c_primitives.c_scalar`.
 
         Arguments:
             value: The object to set up current object buffer.
@@ -244,7 +293,13 @@ class PwnValue:
                 raise ValueError(f'Setting bytes larger than {_type(self)}')
             self._view[:] = b.ljust(self._len, b'\x00')
         elif type(self) is type(value):
-            self._view[:] = value._view[:]
+            if len(self) == len(value):
+                self._view[:] = value._view[:]
+            # For variable types
+            elif len(self) > len(value):
+                self._view[:len(value)] = value._view[:]
+            else:
+                self._view[:] = value._view[:len(self)]
         else:
             return type(value)
         return None
@@ -252,7 +307,8 @@ class PwnValue:
     @classmethod
     def _get_layout(cls, ctx: OSFingerprint) -> Layout:
         """
-        Returns the layout of the type with given context.
+        Returns the layout of the type with given context. In any case this method
+        should be called to utilize the cache mechanism to speed up layout calculating.
         """
         if hasattr(cls, '_cache_'):
             if isinstance(cls._cache_, tuple) and cls._cache_[0] == ctx:
@@ -277,8 +333,11 @@ class PwnValue:
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
         """
-        Calculates the size and offset of the type. Child class should
-        implement this function to calculate the layout of itself.
+        Calculates the size and offset of the type to fill up the layout cache.
+
+        .. hint::
+            Child class should implement this function to calculate the layout
+            of itself.
 
         Arguments:
             ctx: ``arch`` and ``os`` when invoking ``_get_layout`` of the
@@ -290,7 +349,10 @@ class PwnValue:
         True: (2, '\n', '\n'),
         False: (0, ' ', ''),
     }
-
+    """
+    A convenient dict to help user get ``step``, ``separator`` and
+    ``opening_separator`` when running :py:meth:`_print_to_stream`.
+    """
 
     @staticmethod
     def _remove_non_verbose_tail(s: TextIOBase, v: bool) -> None:
@@ -306,6 +368,9 @@ class PwnValue:
     def _print_to_stream(self, s: TextIOBase, v: bool, indent: int) -> None:
         """
         Recursively print composite itself into an IO stream.
+
+        .. important::
+            Child class may implement this method to achieve customized object output.
 
         Arguments:
             s: The stream to write into.
