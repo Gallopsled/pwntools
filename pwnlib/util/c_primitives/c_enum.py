@@ -2,19 +2,20 @@ from enum import Enum, Flag, IntEnum, IntFlag
 from io import TextIOBase
 from typing import Any, Generic, TypeVar, overload
 
-from pwnlib.util.c_primitives.c_base import (
+from pwnlib.util.c_primitives.c_base import PwnValue
+from pwnlib.util.c_primitives.c_scalar import CInt, ScalarType
+from pwnlib.util.c_primitives.helpers import (
     BytesLike,
-    PwnType,
     Layout,
     OSFingerprint,
-    PwnValue,
+    PwnType,
     _type,
 )
-from pwnlib.util.c_primitives.c_scalar import CInt, ScalarType
 from pwnlib.util.packing import pack, unpack
 
 
 CEnumT = TypeVar('CEnumT', bound='CEnum')
+
 
 class CEnum(PwnValue):
     r"""

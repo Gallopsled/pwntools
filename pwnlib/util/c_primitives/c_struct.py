@@ -1,23 +1,24 @@
 from collections import OrderedDict
 from collections.abc import Iterator
 from io import TextIOBase
-from typing import Any, overload
+from typing import Any, TypeAlias, overload
 
 from pwnlib.context import context
 from pwnlib.util.c_primitives.c_array import CArray
-from pwnlib.util.c_primitives.c_base import (
+from pwnlib.util.c_primitives.c_base import PwnValue
+from pwnlib.util.c_primitives.c_composite import CompositeType
+from pwnlib.util.c_primitives.c_scalar import CInt, ScalarType
+from pwnlib.util.c_primitives.helpers import (
     BitField,
-    BitFieldType,
     BytesLike,
     Layout,
     OSFingerprint,
     PwnType,
-    PwnValue,
     _align_up,
     _type,
 )
-from pwnlib.util.c_primitives.c_composite import CompositeType
-from pwnlib.util.c_primitives.c_scalar import CInt, ScalarType
+
+BitFieldType: TypeAlias = 'PwnType | tuple[PwnType, int]'
 
 
 class CStruct(CompositeType):

@@ -3,12 +3,12 @@ from collections.abc import Callable
 from io import TextIOBase
 from typing import Any, TypeVar, overload
 
-from pwnlib.util.c_primitives.c_base import (
+from pwnlib.util.c_primitives.c_base import PwnValue
+from pwnlib.util.c_primitives.helpers import (
     BitField,
     BytesLike,
     Layout,
     OSFingerprint,
-    PwnValue,
 )
 from pwnlib.util.packing import unpack
 
@@ -117,6 +117,7 @@ class CChar(CInt):
     access the number through the underlying buffer with bitfield convention.
     All integers are treated as unsigned numbers.
     """
+
     @classmethod
     def _calc_layout(cls, _: OSFingerprint) -> Layout:
         align = 1 if not hasattr(cls, '_align_') else cls._align_
@@ -145,6 +146,7 @@ class CBool(CInt):
     access the number through the underlying buffer with bitfield convention.
     All integers are treated as unsigned numbers.
     """
+
     def _copy_from(self, value: Any) -> type[Any] | None:
         """
         Sets a variable with a buffer, a bool, or an object of the same type.
@@ -185,6 +187,7 @@ class CShort(CInt):
     access the number through the underlying buffer with bitfield convention.
     All integers are treated as unsigned numbers.
     """
+
     @classmethod
     def _calc_layout(cls, _: OSFingerprint) -> Layout:
         align = 2 if not hasattr(cls, '_align_') else cls._align_
@@ -196,6 +199,7 @@ class CLong(CInt):
     Represents ``long`` keyword in C. The scalar instance can hold a number, or
     access the number through the underlying buffer with bitfield convention.
     """
+
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
         size = 4 if ctx.os == 'windows' else ctx.bits // 8
@@ -210,6 +214,7 @@ class CLongLong(CInt):
     access the number through the underlying buffer with bitfield convention.
     All integers are treated as unsigned numbers.
     """
+
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
         align = 4 if ctx.arch == 'i386' and ctx.os != 'windows' else 8
@@ -224,6 +229,7 @@ class CVoidP(CInt):
     can hold a number, or access the number through the underlying buffer with
     bitfield convention. Pointers are treated as unsigned numbers.
     """
+
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
         align = ctx.bits // 8 if not hasattr(cls, '_align_') else cls._align_
@@ -236,6 +242,7 @@ class CWCharT(CInt):
     access the number through the underlying buffer with bitfield convention.
     All integers are treated as unsigned numbers.
     """
+
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
         align = 2 if ctx.os == 'windows' else 4
@@ -250,6 +257,7 @@ class CFloat(PwnValue):
     Represents ``float`` keyword in C. The scalar instance can hold a number, or
     access the number through the underlying buffer with bitfield convention.
     """
+
     _desc_fmt_: str = 'f'
     _format: str
 
@@ -313,6 +321,7 @@ class CDouble(CFloat):
     Represents ``double`` keyword in C. The scalar instance can hold a number, or
     access the number through the underlying buffer with bitfield convention.
     """
+
     _desc_fmt_: str = 'd'
 
     @classmethod
