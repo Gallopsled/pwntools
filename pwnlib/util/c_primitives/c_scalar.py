@@ -204,8 +204,12 @@ class CLong(CInt):
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
         size = 4 if ctx.os == 'windows' else ctx.bits // 8
-        align = 4 if ctx.os == 'windows' else ctx.bits // 8
-        align = align if '_align_' not in cls.__dict__ else cls._align_
+        if '_align_' in cls.__dict__:
+            align = cls._align_
+        elif ctx.os == 'windows':
+            align = 4
+        else:
+            align = ctx.bits // 8
         return Layout(size, align)
 
 
@@ -218,8 +222,15 @@ class CLongLong(CInt):
 
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
-        align = 4 if ctx.arch == 'i386' and ctx.os != 'windows' else 8
-        align = align if '_align_' not in cls.__dict__ else cls._align_
+        # fmt: off
+        if '_align_' in cls.__dict__:
+            align = cls._align_
+        elif (ctx.arch == 'i386' and ctx.os != 'windows') or \
+            (ctx.arch in ('arm', 'thumb') and ctx.os == 'darwin'):
+            align = 4
+        else:
+            align = 8
+        # fmt: on
         return Layout(8, align)
 
 
@@ -327,8 +338,15 @@ class CDouble(CFloat):
 
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
-        align = 4 if ctx.arch == 'i386' and ctx.os != 'windows' else 8
-        align = align if '_align_' not in cls.__dict__ else cls._align_
+        # fmt: off
+        if '_align_' in cls.__dict__:
+            align = cls._align_
+        elif (ctx.arch == 'i386' and ctx.os != 'windows') or \
+            (ctx.arch in ('arm', 'thumb') and ctx.os == 'darwin'):
+            align = 4
+        else:
+            align = 8
+        # fmt: on
         return Layout(8, align)
 
 
