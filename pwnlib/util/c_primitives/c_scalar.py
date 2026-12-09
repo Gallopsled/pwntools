@@ -20,6 +20,20 @@ class CInt(PwnValue):
     access the number through the underlying buffer with bitfield convention.
     All integers are treated as unsigned numbers.
 
+    Dirty hacks:
+        Scalar sizes follow the C data model, but some targets align 8-byte
+        scalars differently:
+
+        * i386 SysV (non-Windows) and Apple armv7 (APCS-GNU) align ``double``
+          and ``long long`` to 4 bytes; i386 Windows (MSVC) uses 8.
+        * Windows is LLP64: ``long`` is 4 bytes even on x64.
+        * Windows ``wchar_t`` is UTF-16 (2 bytes); Unix uses UCS-4 (4 bytes).
+        * AVR/MSP430 (16-bit ``int``/pointers) are not modelled.
+
+        References:
+            * https://github.com/llvm/llvm-project/blob/main/clang/lib/Basic/Targets/X86.cpp
+            * https://github.com/llvm/llvm-project/blob/main/clang/lib/Basic/Targets/ARM.cpp
+
     Arguments:
         view: Existing memory view, generate memory view with given bytes, or create
               a new buffer to hold the value.
@@ -47,8 +61,11 @@ class CInt(PwnValue):
             self._bitfield = None
             return
 
-        # the bitfield is shared with every other integer placed in the same field,
-        # only check that it fits in this integer
+        # `start` is relative to the storage unit chosen by CStruct._calc_layout:
+        # the aligned declared-type unit for normal structs (so it may be >= 8),
+        # or the containing byte for packed/APCS structs.
+        # The bitfield is shared with every other integer in the same unit; only
+        # check that it fits in this view.
         bitstart = bitfield.start
         bitlen = bitfield.length
         if bitstart < 0 or bitstart >= self._pv_len * 8:
@@ -97,6 +114,7 @@ class CInt(PwnValue):
 
     @classmethod
     def _calc_layout(cls, _: OSFingerprint) -> Layout:
+        # 32-bit int is assumed; AVR/MSP430 are not modelled.
         align = 4 if '_align_' not in cls.__dict__ else cls._align_
         return Layout(4, align)
 
@@ -203,6 +221,7 @@ class CLong(CInt):
 
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
+        # Windows is LLP64; see CInt "Dirty hacks".
         size = 4 if ctx.os == 'windows' else ctx.bits // 8
         if '_align_' in cls.__dict__:
             align = cls._align_
@@ -227,6 +246,7 @@ class CLongLong(CInt):
             align = cls._align_
         elif (ctx.arch == 'i386' and ctx.os != 'windows') or \
             (ctx.arch in ('arm', 'thumb') and ctx.os == 'darwin'):
+            # 4-byte case; see CInt "Dirty hacks".
             align = 4
         else:
             align = 8
@@ -244,6 +264,7 @@ class CVoidP(CInt):
 
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
+        # Pointer width follows context.bits; AVR is not modelled.
         align = ctx.bits // 8 if '_align_' not in cls.__dict__ else cls._align_
         return Layout(ctx.bits // 8, align)
 
@@ -343,6 +364,7 @@ class CDouble(CFloat):
             align = cls._align_
         elif (ctx.arch == 'i386' and ctx.os != 'windows') or \
             (ctx.arch in ('arm', 'thumb') and ctx.os == 'darwin'):
+            # 4-byte case; see CInt "Dirty hacks".
             align = 4
         else:
             align = 8
@@ -455,9 +477,12 @@ class ScalarType:
 
 def _mk_unaligned_int(size: int) -> type[CInt]:
     """
-    This is an internal factory function to generate types that for integers with
-    overflowed bitfields. This only happens when bitfield in packed struct crosses
-    integer boundary. For example, the member ``b`` in a struct defined with
+    This is an internal factory function to generate types for integers with
+    overflowed bitfields. This happens when a bitfield in a packed (or APCS)
+    struct crosses the integer boundary, or when a bitfield's declared-type
+    container does not fit inside the enclosing struct (e.g. i386
+    ``unsigned long long f:26`` has sizeof(struct) == 4).  For example, the
+    member ``b`` in a struct defined with
     ``struct __attribute__((packed)) { int a: 4; int b: 29; };`` actually takes
     5-byte room instead of 4.
 
@@ -475,6 +500,8 @@ def _mk_unaligned_int(size: int) -> type[CInt]:
     return type(type_name, (CInt,), {'_calc_layout': classmethod(_closure)})
 
 
+# 9 == sizeof(long long) + one byte of starting offset; standard C integer
+# bitfields cannot need more than that.
 UNALIGNED_TYPES: dict[int, type[CInt]] = {
     size: _mk_unaligned_int(size) for size in range(1, 10)
 }
