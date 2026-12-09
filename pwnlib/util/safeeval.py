@@ -6,7 +6,7 @@ _const_codes = [
     'BUILD_CONST_KEY_MAP', 'BUILD_STRING',
     'LOAD_CONST','LOAD_SMALL_INT','RETURN_VALUE','STORE_SUBSCR', 'STORE_MAP',
     'LIST_TO_TUPLE', 'LIST_APPEND', 'LIST_EXTEND', 'SET_ADD', 'SET_UPDATE', 'DICT_UPDATE', 'DICT_MERGE',
-    'COPY', 'RESUME', 'RETURN_CONST'
+    'COPY', 'RESUME', 'RETURN_CONST', 'EXTENDED_ARG'
     ]
 
 _expr_codes = _const_codes + [
@@ -88,6 +88,8 @@ def const(expr):
         >>> const("[" + ",".join(str(i) for i in range(40)) + "]") == list(range(40))
         True
         >>> const("{" + ",".join(str(i) for i in range(40)) + "}") == set(range(40))
+        True
+        >>> const(str({i: "foo" for i in range(1000)})) == {i: "foo" for i in range(1000)}
         True
     """
 
