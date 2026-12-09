@@ -249,7 +249,7 @@ class CStruct(CompositeType):
             elif (bitfield := layout.bitfields.get(name)) is not None:
                 assert issubclass(field_type, CInt)
                 bfsz = (bitfield.start + bitfield.length + 7) // 8
-                if self._packed_ and (off + size > self._pv_len or bfsz > size):
+                if off + size > self._pv_len or bfsz > size:
                     # please refer to UNALIGNED_TYPES doctests for sample cases
                     view = self._pv_view[off : off + bfsz]
                     value = UNALIGNED_TYPES[bfsz](view, self._pv_ctx, bitfield)
@@ -262,13 +262,19 @@ class CStruct(CompositeType):
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
         size = 0
-        struct_align = 0
+        struct_align = 1
         offsets: dict[str, int] = {}
         bitfields: dict[str, BitField] = {}
 
         # refer to clang ItaniumRecordLayoutBuilder
         struct_bits = 0
         unfilled = 0
+
+        is_arm = ctx.arch in ('arm', 'thumb')
+        is_aarch64 = ctx.arch == 'aarch64'
+        is_windows = ctx.os == 'windows'
+        is_darwin = ctx.os == 'darwin'
+        acps_zero = False
 
         is_variable = False
         max_align = 1 if cls._packed_ else 0x100000  # larger than any alignment
@@ -312,10 +318,17 @@ class CStruct(CompositeType):
                     if field[0]:
                         raise ValueError("Only anonymous field ('') with bitlen == 0 "
                                          "is allowed to place a new field")
-                    next_free = _align_up(struct_bits - unfilled, layout.align * 8)
+                    if is_arm and is_darwin:
+                        next_free = _align_up(struct_bits - unfilled, 32)
+                    else:
+                        next_free = _align_up(struct_bits - unfilled, layout.align * 8)
                     struct_bits = next_free
                     unfilled = 0
-                    if ctx.arch in ('arm', 'thumb', 'aarch64') and ctx.os != 'windows':
+                    # ctx.os != 'windows' here
+                    if is_arm and is_darwin:
+                        struct_align = 4
+                        acps_zero = True
+                    elif is_arm or (is_aarch64 and not is_darwin):
                         struct_align = max(struct_align, layout.align)
                     continue
                 if not issubclass(field_type, CInt):
@@ -328,9 +341,11 @@ class CStruct(CompositeType):
                 align_bits = layout.align * 8
                 next_free = struct_bits - unfilled
 
+                packed_like = cls._packed_ or (is_arm and is_darwin)
+
                 if len(field) == 4:
                     next_free = (field[2] if is64b else field[3]) * 8
-                elif not cls._packed_ and next_free % align_bits + bitlen > unit_bits:
+                elif not packed_like and next_free % align_bits + bitlen > unit_bits:
                     # the previous container can't hold current bitfield
                     # or user set explicit offset
                     # Note that packed bitfield may cross unit boundary,
@@ -348,7 +363,9 @@ class CStruct(CompositeType):
                 if len(field) == 4:
                     container_bit = next_free
                     bitstart = 0
-                elif cls._packed_:
+                elif packed_like or (
+                    ctx.arch in ('arm', 'thumb') and ctx.os == 'darwin'
+                ):
                     container_bit = next_free - next_free % 8
                     bitstart = next_free - container_bit
                 else:
@@ -357,13 +374,16 @@ class CStruct(CompositeType):
 
                 offset = container_bit // 8
 
+                # fmt: off
                 if field[0]:  # skip recording if it's anonymous
                     offsets[field[0]] = offset
                     bitfields[field[0]] = BitField(bitstart, bitlen)
-                    struct_align = max(struct_align, layout.align)
-                elif ctx.arch in ('arm', 'aarch64', 'thumb') and ctx.os != 'windows':
+                    if not (is_arm and is_darwin):
+                        struct_align = max(struct_align, layout.align)
+                elif (is_arm or is_aarch64) and not is_darwin:
                     # anonymous bitfield alignment is ABI-relevant
                     struct_align = max(struct_align, layout.align)
+                # fmt: on
 
                 # bitfield is not composite type
                 is_variable = False
@@ -372,11 +392,14 @@ class CStruct(CompositeType):
                 raise TypeError(f'Invalid field descriptor: {field!r}')
 
         if not offsets:
+            # meaningless, ask user to give up this useless struct
             raise ValueError('No effective field in the struct')
         if '_pv_variable' not in cls.__dict__:
             cls._pv_variable = is_variable
         if '_align_' in cls.__dict__:
             align = cls._align_
+        elif acps_zero:
+            align = 4
         else:
             align = min(struct_align, max_align)
         size = _align_up((struct_bits + 7) // 8, align)
