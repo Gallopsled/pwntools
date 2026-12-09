@@ -135,7 +135,7 @@ class CUnion(CompositeType):
                 '_pv_variable' in field[1].__dict__ and field[1]._pv_variable
                 for field in cls._fields_
             )
-        if hasattr(cls, '_align_'):
+        if '_align_' in cls.__dict__:
             align = cls._align_
         else:
             align = max(layout.align for layout in elem_layouts)
