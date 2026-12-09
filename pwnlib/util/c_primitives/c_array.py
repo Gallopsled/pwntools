@@ -162,7 +162,7 @@ class CArray(CompositeType, Generic[CArrayItemT]):
     How many elements does the CArray contains. This may be variable as
     ``_count_`` may be set to ``0`` to indicate a variable array.
     """
-    _variable: bool
+    _pv_variable: bool
     """
     For :py:class:`CArray`, **variable** means the element count in array is
     ``0``. E.g., ``int arr[0];``. For variable array, the actual length is
@@ -171,7 +171,7 @@ class CArray(CompositeType, Generic[CArrayItemT]):
     its offset. This variable is injected when running
     :py:meth:`CArray._calc_layout` first time.
     """
-    _components: list[CArrayItemT]
+    _pv_components: list[CArrayItemT]
 
     def __init__(
         self,
@@ -182,30 +182,31 @@ class CArray(CompositeType, Generic[CArrayItemT]):
             raise NotImplementedError('CArray subclass must define _type_ and _count_')
         super().__init__(view, ctx)
 
-        layout = type(self)._type_._get_layout(self._ctx)
+        layout = type(self)._type_._get_layout(self._pv_ctx)
         self._int_size = layout.size
         step = _align_up(layout.size, layout.align)
-        if self._variable:
-            self._int_count = self._len // step
+        if self._pv_variable:
+            self._int_count = self._pv_len // step
         else:
             self._int_count = self._count_
 
         step = max(layout.align, layout.size)
-        if '_variable' in self._type_.__dict__ and self._type_._variable:
-            self._components = [
-                self._type_(self._view[i * step :], self._ctx)
+        if '_pv_variable' in self._type_.__dict__ and self._type_._pv_variable:
+            self._pv_components = [
+                self._type_(self._pv_view[i * step :], self._pv_ctx)
                 for i in range(self._int_count)
             ]
         else:
-            self._components = [
-                self._type_(self._view[i * step : i * step + self._int_size], self._ctx)
+            sz = self._int_size
+            self._pv_components = [
+                self._type_(self._pv_view[i * step : i * step + sz], self._pv_ctx)
                 for i in range(self._int_count)
             ]
 
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
-        if '_variable' not in cls.__dict__:
-            cls._variable = cls._count_ == 0
+        if '_pv_variable' not in cls.__dict__:
+            cls._pv_variable = cls._count_ == 0
         elem_layout = cls._type_._get_layout(ctx)
         align = cls._align_ if hasattr(cls, '_align_') else elem_layout.align
         size = cls._count_ * max(elem_layout.size, elem_layout.align)
@@ -224,7 +225,7 @@ class CArray(CompositeType, Generic[CArrayItemT]):
                 idx += self._int_count
             if idx >= self._int_count or idx < 0:
                 raise IndexError(f'Illegal index on elements')
-            return self._components[idx]._get_self()
+            return self._pv_components[idx]._get_self()
         return super().__getitem__(key)
 
     @overload
@@ -240,7 +241,7 @@ class CArray(CompositeType, Generic[CArrayItemT]):
                 idx += self._int_count
             if idx >= self._int_count or idx < 0:
                 raise IndexError(f'Illegal index on elements')
-            typ = self._components[idx]._copy_from(value)
+            typ = self._pv_components[idx]._copy_from(value)
             if typ is not None:
                 expected = self._type_
                 raise ValueError(f"Can't set {_type(expected)} with {_type(typ)}")
@@ -248,13 +249,13 @@ class CArray(CompositeType, Generic[CArrayItemT]):
         return super().__setitem__(key, value)
 
     def __iter__(self) -> Iterator[CArrayItemT]:
-        return (e._get_self() for e in self._components)
+        return (e._get_self() for e in self._pv_components)
 
     def __reversed__(self) -> Iterator[CArrayItemT]:
-        return (e._get_self() for e in reversed(self._components))
+        return (e._get_self() for e in reversed(self._pv_components))
 
     def __contains__(self, item: Any) -> bool:
-        return any(item == e for e in self._components)
+        return any(item == e for e in self._pv_components)
 
     def _print_to_stream(self, s: TextIOBase, v: bool, indent: int) -> None:
         step, separator, opening_separator = PwnValue._print_setup[v]
@@ -269,7 +270,7 @@ class CArray(CompositeType, Generic[CArrayItemT]):
             s.write(' ' * indent)
             if v:
                 s.write(f'[{i:<{w}}] = ')
-            self._components[i]._print_to_stream(s, v, indent)
+            self._pv_components[i]._print_to_stream(s, v, indent)
             s.write(',')
             s.write(separator)
         PwnValue._remove_non_verbose_tail(s, v)
@@ -290,13 +291,13 @@ class CCharArray(CArray[CChar]):
         step, separator, opening_separator = PwnValue._print_setup[v]
         s.write('<')
         if not v:
-            s.write(bytes(self._view).hex(' '))
-        elif self._len > 16:
+            s.write(bytes(self._pv_view).hex(' '))
+        elif self._pv_len > 16:
             s.write(opening_separator)
             indent += step
             for i in range(0, self._int_count, 16):
                 s.write(' ' * indent)
-                b = bytes(self._view[i : i + 16])
+                b = bytes(self._pv_view[i : i + 16])
                 s.write(b.hex(' ').ljust(49))
                 s.write('|')
                 s.writelines(chr(e) if 0x20 <= e < 0x7F else '.' for e in b)
@@ -305,7 +306,7 @@ class CCharArray(CArray[CChar]):
             indent -= step
             s.write(' ' * indent)
         else:
-            b = bytes(self._view)
+            b = bytes(self._pv_view)
             s.write(b.hex(' '))
             s.write('  |')
             s.writelines(chr(e) if 0x20 <= e < 0x7F else '.' for e in b)

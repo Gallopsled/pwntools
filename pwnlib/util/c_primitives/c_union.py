@@ -95,7 +95,7 @@ class CUnion(CompositeType):
     .. important::
         Child class must fill this field.
     """
-    _variable: bool
+    _pv_variable: bool
     """
     For :py:class:`CUnion`, **variable** means every member in the union is variable.
     For variable union, the actual length is determined by the size of ``view``.
@@ -103,7 +103,7 @@ class CUnion(CompositeType):
     :py:class:`CUnion`. This variable is injected when running
     :py:meth:`CUnion._calc_layout` first time.
     """
-    _components: OrderedDict[str, PwnValue]
+    _pv_components: OrderedDict[str, PwnValue]
 
     def __init__(
         self,
@@ -114,24 +114,25 @@ class CUnion(CompositeType):
             raise NotImplementedError('CUnion subclass must define _fields_')
         super().__init__(view, ctx)
 
-        self._components = OrderedDict()
+        self._pv_components = OrderedDict()
         for field in self._fields_:
+            name = field[0]
             field_type = field[1]
-            layout = field_type._get_layout(self._ctx)
+            layout = field_type._get_layout(self._pv_ctx)
             size = layout.size
-            if '_variable' in field_type.__dict__ and field_type._variable:
-                size = self._len
-            self._components[field[0]] = field_type(self._view[:size], self._ctx)
+            if '_pv_variable' in field_type.__dict__ and field_type._pv_variable:
+                size = self._pv_len
+            self._pv_components[name] = field_type(self._pv_view[:size], self._pv_ctx)
 
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
         if len(cls._fields_) == 0 or all(not field[0] for field in cls._fields_):
             raise ValueError('No field in union or all fields are anonymous')
         elem_layouts = [field[1]._get_layout(ctx) for field in cls._fields_]
-        if '_variable' not in cls.__dict__:
+        if '_pv_variable' not in cls.__dict__:
             # after variable is injected into fields
-            cls._variable = all(
-                '_variable' in field[1].__dict__ and field[1]._variable
+            cls._pv_variable = all(
+                '_pv_variable' in field[1].__dict__ and field[1]._pv_variable
                 for field in cls._fields_
             )
         if hasattr(cls, '_align_'):
@@ -147,14 +148,14 @@ class CUnion(CompositeType):
         on memory, i.e. an ``int``/``float`` for scalars and the composite object
         itself for composite types.
         """
-        if '_components' not in self.__dict__ or name not in self._components:
+        if '_pv_components' not in self.__dict__ or name not in self._pv_components:
             raise AttributeError(f"'{_type(self)}' object has no attribute '{name}'")
-        return self._components[name]._get_self()
+        return self._pv_components[name]._get_self()
 
     def __setattr__(self, name: str, value: Any, /) -> None:
-        if '_components' not in self.__dict__ or name not in self._components:
+        if '_pv_components' not in self.__dict__ or name not in self._pv_components:
             return object.__setattr__(self, name, value)
-        rhs = self._components[name]
+        rhs = self._pv_components[name]
         typ = rhs._copy_from(value)
         if typ is not None:
             raise ValueError(f"Can't set {_type(self)}.{name} with {_type(typ)}")
@@ -183,20 +184,20 @@ class CUnion(CompositeType):
         return super().__setitem__(key, value)
 
     def __iter__(self) -> Iterator[str]:
-        return iter(self._components)
+        return iter(self._pv_components)
 
     def __reversed__(self) -> Iterator[str]:
-        return reversed(self._components)
+        return reversed(self._pv_components)
 
     def __contains__(self, item: str) -> bool:
-        return item in self._components
+        return item in self._pv_components
 
     def _print_to_stream(self, s: TextIOBase, v: bool, indent: int) -> None:
         step, separator, opening_separator = PwnValue._print_setup[v]
         s.write('{')
         s.write(opening_separator)
         indent += step
-        for field, value in self._components.items():
+        for field, value in self._pv_components.items():
             s.write(' ' * indent)
             if v:
                 s.write(f'{field} = ')

@@ -195,7 +195,7 @@ class CStruct(CompositeType):
     .. important::
         Child class must fill this field.
     """
-    _variable: bool
+    _pv_variable: bool
     """
     For :py:class:`CStruct`, **variable** means the trailing field is variable.
     For variable struct, the actual length is determined by the size of ``view``.
@@ -203,8 +203,8 @@ class CStruct(CompositeType):
     :py:class:`CStruct` starting from its offset. This variable is injected when
     running :py:meth:`CStruct._calc_layout` first time.
     """
-    _components: OrderedDict[str, PwnValue]
-    _int_offsets: dict[str, int]
+    _pv_components: OrderedDict[str, PwnValue]
+    _pv_offsets: dict[str, int]
     _packed_: bool = False
     """
     Determine if a struct is a ``packed`` struct (force setting internal alignment
@@ -228,12 +228,12 @@ class CStruct(CompositeType):
             )
         super().__init__(view, ctx)
 
-        layout = type(self)._get_layout(self._ctx)
-        self._int_offsets = layout.offsets
-        self._components = OrderedDict()
+        layout = type(self)._get_layout(self._pv_ctx)
+        self._pv_offsets = layout.offsets
+        self._pv_components = OrderedDict()
         for field in self._fields_:
             name = field[0]
-            if name not in self._int_offsets:
+            if name not in self._pv_offsets:
                 # anonymous bitfields only reserve room in the layout, they hold no
                 # value on their own
                 continue
@@ -241,16 +241,17 @@ class CStruct(CompositeType):
             field_type: PwnType = (
                 field_desc[0] if isinstance(field_desc, tuple) else field_desc
             )
-            off = self._int_offsets[name]
-            size = field_type._get_layout(self._ctx).size
-            view = self._view[off : off + size]
-            if '_variable' in field_type.__dict__ and field_type._variable:
-                self._components[name] = field_type(self._view[off:], self._ctx)
+            off = self._pv_offsets[name]
+            size = field_type._get_layout(self._pv_ctx).size
+            view = self._pv_view[off : off + size]
+            if '_pv_variable' in field_type.__dict__ and field_type._pv_variable:
+                value = field_type(self._pv_view[off:], self._pv_ctx)
             elif (bitfield := layout.bitfields.get(name)) is not None:
                 assert issubclass(field_type, CInt)
-                self._components[name] = field_type(view, self._ctx, bitfield)
+                value = field_type(view, self._pv_ctx, bitfield)
             else:
-                self._components[name] = field_type(view, self._ctx)
+                value = field_type(view, self._pv_ctx)
+            self._pv_components[name] = value
 
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
@@ -259,7 +260,7 @@ class CStruct(CompositeType):
         offsets: dict[str, int] = {}
         bitfields: dict[str, BitField] = {}
 
-        is_variable = False
+        is_var = False
         max_align = 1 if cls._packed_ else 0x100000  # larger than any alignment
         bitstart = 0
         # offset of the integer which holds the bitfields being placed
@@ -324,19 +325,19 @@ class CStruct(CompositeType):
             # struct { long x:4; int y:8; } may lead to size decrease
             size = max(size, _align_up(offset + layout.size, int_align))
             struct_align = max(struct_align, layout.align)
-            is_variable = '_variable' in field_type.__dict__ and field_type._variable
+            is_var = '_pv_variable' in field_type.__dict__ and field_type._pv_variable
 
         if not offsets:
             raise ValueError('No effective field in the struct')
-        if '_variable' not in cls.__dict__:
-            cls._variable = is_variable
+        if '_pv_variable' not in cls.__dict__:
+            cls._pv_variable = is_var
         align = cls._align_ if hasattr(cls, '_align_') else min(struct_align, max_align)
         return Layout(_align_up(size, align), align, offsets, bitfields)
 
     def __setattr__(self, name: str, value: Any, /) -> None:
-        if '_components' not in self.__dict__ or name not in self._components:
+        if '_pv_components' not in self.__dict__ or name not in self._pv_components:
             return object.__setattr__(self, name, value)
-        rhs = self._components[name]
+        rhs = self._pv_components[name]
         typ = rhs._copy_from(value)
         if typ is not None:
             raise ValueError(f"Can't set {_type(self)}.{name} with {_type(typ)}")
@@ -347,9 +348,9 @@ class CStruct(CompositeType):
         to on memory, i.e. an ``int``/``float`` for scalars and the composite object
         itself for composite types.
         """
-        if '_components' not in self.__dict__ or name not in self._components:
+        if '_pv_components' not in self.__dict__ or name not in self._pv_components:
             raise AttributeError(f"'{_type(self)}' object has no attribute '{name}'")
-        return self._components[name]._get_self()
+        return self._pv_components[name]._get_self()
 
     @overload
     def __getitem__(self, key: slice) -> bytes: ...
@@ -375,13 +376,13 @@ class CStruct(CompositeType):
         return super().__setitem__(key, value)
 
     def __iter__(self) -> Iterator[str]:
-        return iter(self._components)
+        return iter(self._pv_components)
 
     def __reversed__(self) -> Iterator[str]:
-        return reversed(self._components)
+        return reversed(self._pv_components)
 
     def __contains__(self, item: str) -> bool:
-        return item in self._components
+        return item in self._pv_components
 
     def offsetof(self, field_name: str) -> int:
         """
@@ -396,9 +397,9 @@ class CStruct(CompositeType):
         Raises:
             ValueError: ``field_name`` is not exist in the struct.
         """
-        if field_name not in self._components:
+        if field_name not in self._pv_components:
             raise ValueError(f"'{field_name}' is not exist in '{_type(self)}'")
-        return self._int_offsets[field_name]
+        return self._pv_offsets[field_name]
 
     def struntil(self, field_name: str) -> bytes:
         """
@@ -414,19 +415,19 @@ class CStruct(CompositeType):
         Raises:
             ValueError: ``field_name`` is not exist in the struct.
         """
-        if field_name not in self._components:
+        if field_name not in self._pv_components:
             raise ValueError(f"'{field_name}' is not exist in '{_type(self)}'")
-        return bytes(self._view[: self._int_offsets[field_name]])
+        return bytes(self._pv_view[: self._pv_offsets[field_name]])
 
     def _print_to_stream(self, s: TextIOBase, v: bool, indent: int) -> None:
         step, separator, opening_separator = PwnValue._print_setup[v]
         # use max offset as width
-        w = max(len(hex(off)) for off in self._int_offsets.values()) + 1
+        w = max(len(hex(off)) for off in self._pv_offsets.values()) + 1
         s.write('{')
         s.write(opening_separator)
         indent += step
-        for field, value in self._components.items():
-            off = self._int_offsets[field]
+        for field, value in self._pv_components.items():
+            off = self._pv_offsets[field]
             s.write(' ' * indent)
             if v:
                 s.write(f'{off:<+#{w}x} {field} = ')

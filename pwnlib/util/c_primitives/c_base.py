@@ -62,14 +62,14 @@ class PwnValue:
     .. important::
         Child class may fill this field to override default alignment.
     """
-    _variable: bool
+    _pv_variable: bool
     """
     Only composite types can be variable.
     """
-    _buf: bytearray | None
-    _view: memoryview
-    _len: int
-    _ctx: OSFingerprint
+    _pv_buf: bytearray | None
+    _pv_view: memoryview
+    _pv_len: int
+    _pv_ctx: OSFingerprint
 
     @staticmethod
     def _get_fingerprint(ctx: OSFingerprint | None) -> OSFingerprint:
@@ -92,29 +92,29 @@ class PwnValue:
         view: BytesLike | memoryview | None = None,
         ctx: OSFingerprint | None = None,
     ) -> None:
-        self._ctx = PwnValue._get_fingerprint(ctx)
-        layout = type(self)._get_layout(self._ctx)
-        self._len = layout.size
-        if self._len == 0 and (view is None or len(view) == 0):
+        self._pv_ctx = PwnValue._get_fingerprint(ctx)
+        layout = type(self)._get_layout(self._pv_ctx)
+        self._pv_len = layout.size
+        if self._pv_len == 0 and (view is None or len(view) == 0):
             raise BufferError(f'The len of {_type(self)} is 0, view must not be empty')
         if view is None:
-            self._buf = bytearray(self._len)
-            self._view = memoryview(self._buf)
+            self._pv_buf = bytearray(self._pv_len)
+            self._pv_view = memoryview(self._pv_buf)
             return
 
-        self._buf = None
+        self._pv_buf = None
         if isinstance(view, (str, bytes, bytearray)):
-            self._view = memoryview(_need_bytes(view))
+            self._pv_view = memoryview(_need_bytes(view))
         elif isinstance(view, memoryview):
-            self._view = view.cast('B')
-        if len(self._view) < self._len:
-            raise ValueError(f'view is smaller than the {_type(self)} ({self._len})')
-        if '_variable' not in type(self).__dict__ or not type(self)._variable:
-            # _variable attribute for composite types has been initialized
+            self._pv_view = view.cast('B')
+        if len(self._pv_view) < self._pv_len:
+            raise ValueError(f'view is smaller than the {_type(self)} ({self._pv_len})')
+        if '_pv_variable' not in type(self).__dict__ or not type(self)._pv_variable:
+            # _pv_variable attribute for composite types has been initialized
             # during _get_layout
-            self._view = self._view[: self._len]
-        elif '_variable' in type(self).__dict__ and type(self)._variable:
-            self._len = len(self._view)
+            self._pv_view = self._pv_view[: self._pv_len]
+        elif '_pv_variable' in type(self).__dict__ and type(self)._pv_variable:
+            self._pv_len = len(self._pv_view)
 
     def _get_self(self) -> Any:
         """
@@ -141,9 +141,9 @@ class PwnValue:
             The number unpacked from the memory view.
         """
         if size is None:
-            size = self._len
-        buf = bytes(self._view[start : start + size])
-        return unpack(buf, size * 8, endianness=self._ctx.endian)
+            size = self._pv_len
+        buf = bytes(self._pv_view[start : start + size])
+        return unpack(buf, size * 8, endianness=self._pv_ctx.endian)
 
     def _pack_view(self, value: int, size: int | None = None, start: int = 0) -> None:
         """
@@ -156,9 +156,9 @@ class PwnValue:
             start: The offset in the memory view to pack.
         """
         if size is None:
-            size = self._len
-        word = pack(value, size * 8, endianness=self._ctx.endian)
-        self._view[start : start + size] = word
+            size = self._pv_len
+        word = pack(value, size * 8, endianness=self._pv_ctx.endian)
+        self._pv_view[start : start + size] = word
 
     def _copy_from(self, value: Any) -> type[Any] | None:
         """
@@ -176,20 +176,20 @@ class PwnValue:
         """
         if isinstance(value, (str, bytes, bytearray)):
             b = _need_bytes(value)
-            if len(b) > self._len:
+            if len(b) > self._pv_len:
                 raise ValueError(f'Setting bytes larger than {_type(self)}')
-            self._view[:] = b.ljust(self._len, b'\x00')
+            self._pv_view[:] = b.ljust(self._pv_len, b'\x00')
         elif type(self) is type(value):
             if len(self) == len(value):
-                self._view[:] = value._view[:]
+                self._pv_view[:] = value._pv_view[:]
             # For variable types
             elif len(self) > len(value):
-                self._view[: len(value)] = value._view[:]
+                self._pv_view[: len(value)] = value._pv_view[:]
             else:
-                self._view[:] = value._view[: len(self)]
+                self._pv_view[:] = value._pv_view[: len(self)]
         elif isinstance(value, type(self)) and len(value) == len(self):
             # still copy the type if strictly aligned with self
-            self._view[:] = value._view[:]
+            self._pv_view[:] = value._pv_view[:]
         else:
             return type(value)
         return None
@@ -284,20 +284,20 @@ class PwnValue:
         """
         Returns how many bytes does the type holds.
         """
-        return self._len
+        return self._pv_len
 
     def __bytes__(self) -> bytes:
-        return bytes(self._view)
+        return bytes(self._pv_view)
 
     def __flat__(self) -> bytes:
         return bytes(self)
 
     def __eq__(self, value: object, /) -> bool:
         if isinstance(value, (str, bytes, bytearray)):
-            return self._view == _need_bytes(value)
+            return self._pv_view == _need_bytes(value)
         if not isinstance(value, PwnValue) or type(self) is not type(value):
             return False
-        return self._view == value._view
+        return self._pv_view == value._pv_view
 
     def _normalize_slice(self, s: slice) -> slice:
         """
@@ -321,15 +321,15 @@ class PwnValue:
         if start is None:
             start = 0
         elif start < 0:
-            start += self._len
-        elif start > self._len:
-            start = self._len
+            start += self._pv_len
+        elif start > self._pv_len:
+            start = self._pv_len
         if stop is None:
-            stop = self._len
+            stop = self._pv_len
         elif stop < 0:
-            stop += self._len
-        elif stop > self._len:
-            stop = self._len
+            stop += self._pv_len
+        elif stop > self._pv_len:
+            stop = self._pv_len
         if start < 0 or stop < 0:
             raise IndexError(f'Illegal index on memoryview')
         if start >= stop:
@@ -353,7 +353,7 @@ class PwnValue:
             ValueError: See :func:`pwnlib.util.c_primitives.PwnValue._normalize_slice`.
         """
         if isinstance(subscript, slice):
-            return bytes(self._view[self._normalize_slice(subscript)])
+            return bytes(self._pv_view[self._normalize_slice(subscript)])
         return None
 
     def _set_slice(self, subscript: Any, value: Any) -> bool:
@@ -382,7 +382,7 @@ class PwnValue:
             data = _need_bytes(value)
             if len(data) > s.stop - s.start:
                 raise ValueError(f'Filling bytes larger than sliced memory')
-            self._view[s] = data.ljust(s.stop - s.start, b'\x00')
+            self._pv_view[s] = data.ljust(s.stop - s.start, b'\x00')
             return True
         return False
 

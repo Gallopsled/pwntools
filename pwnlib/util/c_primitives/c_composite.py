@@ -11,7 +11,7 @@ class CompositeType(PwnValue):
     The base class of ``CStruct``, ``CArray`` and ``CUnion``.
     """
 
-    _variable: bool
+    _pv_variable: bool
     """
     Only composite type can be variable-length. This is injected into class
     when running ``_calc_layout``.
