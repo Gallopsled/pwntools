@@ -60,10 +60,10 @@ class CArray(CompositeType, Generic[CArrayItemT]):
         ]
         >>> for e in arr:
         ...     print(e)
-        0x13371337
-        0xbeadde00
-        0xef
-        0x0
+        322376503
+        3199065600
+        239
+        0
         >>> arr[2:6]
         b'7\x13\x00\xde'
         >>> arr[1]
@@ -247,10 +247,10 @@ class CArray(CompositeType, Generic[CArrayItemT]):
         return super().__setitem__(key, value)
 
     def __iter__(self) -> Iterator[CArrayItemT]:
-        return iter(self._components)
+        return (e._get_self() for e in self._components)
 
     def __reversed__(self) -> Iterator[CArrayItemT]:
-        return reversed(self._components)
+        return (e._get_self() for e in reversed(self._components))
 
     def __contains__(self, item: Any) -> bool:
         return any(item == e for e in self._components)
