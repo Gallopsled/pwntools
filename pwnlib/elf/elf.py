@@ -1323,7 +1323,8 @@ class ELF(ELFFile):
             addr   = seg.header.p_vaddr
             memsz  = seg.header.p_memsz
             filesz = seg.header.p_filesz
-            zeroed = memsz - filesz
+            # speed up by limiting to sane upper bound
+            zeroed = min(memsz - filesz, len(needle))
             offset = seg.header.p_offset
             data   = self.mmap[offset:offset+filesz]
             data   += b'\x00' * zeroed
@@ -1431,6 +1432,12 @@ class ELF(ELFFile):
             start = segment.header.p_vaddr
             stop_data = start + segment.header.p_filesz
             stop_mem  = start + segment.header.p_memsz
+
+            # p_memsz < p_filesz is malformed (readelf warns but carries on).
+            # Clamping keeps the zero-fill range from inverting, which
+            # intervaltree refuses to store at all.
+            if stop_mem < stop_data:
+                stop_mem = stop_data
 
             # Chop any existing segments which cover the range described by
             # [vaddr, vaddr+filesz].
