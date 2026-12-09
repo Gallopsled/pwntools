@@ -50,13 +50,13 @@ class CInt(PwnValue):
         # only check that it fits in this integer
         bitstart = bitfield.start
         bitlen = bitfield.length
-        if bitstart < 0 or bitstart >= self._len * 8:
+        if bitstart < 0 or bitstart >= self._pv_len * 8:
             raise ValueError(f'{bitstart=} exceeds the integer range')
         if bitlen < 0:
             raise ValueError(f'Invalid {bitlen=}')
         if bitlen == 0:
             raise ValueError('Sorry, bitlen == 0 placement is unsupported')
-        if bitstart + bitlen > self._len * 8:
+        if bitstart + bitlen > self._pv_len * 8:
             raise ValueError(f'{bitstart+bitlen=} exceeds the integer range')
         self._bitfield = bitfield
 
@@ -132,7 +132,7 @@ class CChar(CInt):
         if v:
             s.write(hex(self._unpack_view()))
             s.write(' ')
-        s.write(repr(bytes(self._view[: self._len]))[1:])  # strips 'b'
+        s.write(repr(bytes(self._pv_view[: self._pv_len]))[1:])  # strips 'b'
 
     def __eq__(self, value: object, /) -> bool:
         if isinstance(value, str) and len(value.encode(errors='ignore')) == 1:
@@ -267,7 +267,7 @@ class CFloat(PwnValue):
         ctx: OSFingerprint | None = None,
     ) -> None:
         super().__init__(view, ctx)
-        if self._ctx.endian == 'little':
+        if self._pv_ctx.endian == 'little':
             self._format = f'<{self._desc_fmt_}'
         else:
             self._format = f'>{self._desc_fmt_}'
@@ -276,7 +276,7 @@ class CFloat(PwnValue):
         """
         Accessing float member should get a float.
         """
-        return struct.unpack(self._format, self._view[: self._len])[0]
+        return struct.unpack(self._format, self._pv_view[: self._pv_len])[0]
 
     def _copy_from(self, value: Any) -> type[Any] | None:
         """
@@ -293,7 +293,7 @@ class CFloat(PwnValue):
         if isinstance(value, int):
             value = float(value)
         if isinstance(value, float):
-            self._view[: self._len] = struct.pack(self._format, value)
+            self._pv_view[: self._pv_len] = struct.pack(self._format, value)
             return None
         return super()._copy_from(value)
 
@@ -303,7 +303,7 @@ class CFloat(PwnValue):
         return Layout(4, align)
 
     def _print_to_stream(self, s: TextIOBase, _v: bool, _indent: int) -> None:
-        s.write(str(struct.unpack(self._format, self._view[: self._len])[0]))
+        s.write(str(struct.unpack(self._format, self._pv_view[: self._pv_len])[0]))
 
     def __float__(self) -> float:
         return self._get_self()
@@ -341,7 +341,7 @@ def mk_named_scalar(
     align: int = 0,
 ) -> type[ScalarT]:
     """
-    Create a new named scalar type.
+    Factory function to create a new scalar type.
 
     Arguments:
         name: The name of the new scalar type.
