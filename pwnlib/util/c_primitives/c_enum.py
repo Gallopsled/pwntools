@@ -43,15 +43,13 @@ class CEnum(PwnValue):
         >>> e = Xarr()
         >>> e[0] = 1
         >>> e[0]
-        0x1 <XEnum.X1: 1>
+        1
         >>> print(e[0])
-        0x1 <XEnum.X1>
+        1
         >>> e[0] = 233
         >>> e[0]
-        0xe9
-        >>> int(e[0])
         233
-        >>> e[0][:1] = b'\x02'
+        >>> e[:1] = b'\x02'
         >>> e[0] == 2 and e[0] == X(b'\x02\x00\x00\x00')
         True
     """
@@ -84,11 +82,12 @@ class CEnum(PwnValue):
             raise NotImplementedError(msg)
         super().__init__(view, ctx)
 
-    def _get_self(self: CEnumT) -> CEnumT:
+    def _get_self(self) -> int:
         """
-        To display the flag value when accessed, ``self`` should be returned.
+        Since CEnum and CFlag is basically an integer, user expects getting an
+        integer when accessed.
         """
-        return self
+        return self._unpack_view()
 
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
@@ -151,15 +150,15 @@ class CFlag(CEnum):
         >>> f = Xarr()
         >>> f[0] = 1
         >>> f[0]
-        0x1 <XFlag.X1: 1>
+        1
         >>> f[0] = XFlag.X2
         >>> print(f[0])
-        0x2 <XFlag.X2>
+        2
         >>> int(f[0])
         2
         >>> f[0] == 2
         True
-        >>> f[0][:1].hex()
+        >>> f[:1].hex()
         '02'
     """
 
