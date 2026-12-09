@@ -7,7 +7,7 @@ from pwnlib.context import context
 from pwnlib.util.c_primitives.c_array import CArray
 from pwnlib.util.c_primitives.c_base import PwnValue
 from pwnlib.util.c_primitives.c_composite import CompositeType
-from pwnlib.util.c_primitives.c_scalar import CInt, ScalarType
+from pwnlib.util.c_primitives.c_scalar import UNALIGNED_TYPES, CInt, ScalarType
 from pwnlib.util.c_primitives.helpers import (
     BitField,
     BytesLike,
@@ -143,8 +143,8 @@ class CStruct(CompositeType):
         '0x10101010'
         >>> b.fb = b''
         >>> b[:8]
-        b'\xff\xff\xff\x00\x00\x00\x00\x00'
-        >>> b.offsetof('fa') == 0 and b.offsetof('fb') == 3 and b.offsetof('fc') == 8
+        b'\x00\x00\x00\x00\x00\x00\x00\x00'
+        >>> b.offsetof('fa') == b.offsetof('fb') == 0 and b.offsetof('fc') == 8
         True
         >>> mk_anonymous_cstruct([('x', (ScalarType.uchar, 9))])()
         Traceback (most recent call last):
@@ -222,7 +222,7 @@ class CStruct(CompositeType):
     ) -> None:
         if not hasattr(self, '_fields_'):
             raise NotImplementedError('CStruct subclass must define _fields_')
-        if self._packed_ and '_align_' in self.__dict__ and self._align_ != 1:
+        if self._packed_ and '_align_' in type(self).__dict__ and self._align_ != 1:
             raise AttributeError(
                 f"{_type(self)} can't be packed with alignment={self._align_}",
             )
@@ -248,7 +248,13 @@ class CStruct(CompositeType):
                 value = field_type(self._pv_view[off:], self._pv_ctx)
             elif (bitfield := layout.bitfields.get(name)) is not None:
                 assert issubclass(field_type, CInt)
-                value = field_type(view, self._pv_ctx, bitfield)
+                bfsz = (bitfield.start + bitfield.length + 7) // 8
+                if self._packed_ and (off + size > self._pv_len or bfsz > size):
+                    # please refer to UNALIGNED_TYPES doctests for sample cases
+                    view = self._pv_view[off : off + bfsz]
+                    value = UNALIGNED_TYPES[bfsz](view, self._pv_ctx, bitfield)
+                else:
+                    value = field_type(view, self._pv_ctx, bitfield)
             else:
                 value = field_type(view, self._pv_ctx)
             self._pv_components[name] = value
@@ -322,7 +328,7 @@ class CStruct(CompositeType):
 
                 if len(field) == 4:
                     next_free = (field[2] if is64b else field[3]) * 8
-                if not cls._packed_ and next_free % align_bits + bitlen > unit_bits:
+                elif not cls._packed_ and next_free % align_bits + bitlen > unit_bits:
                     # the previous container can't hold current bitfield
                     # or user set explicit offset
                     # Note that packed bitfield may cross unit boundary,
@@ -334,8 +340,20 @@ class CStruct(CompositeType):
                 struct_bits = max(struct_bits, _align_up(end_bit, 8))
                 unfilled = struct_bits - end_bit
 
-                offset = next_free // 8
-                bitstart = next_free % 8
+                # calc offset and bitstart:
+                #     for normal bitfields, the offset is where the container starts
+                #     for packed bitfields, the offset is where the bit starts
+                if len(field) == 4:
+                    container_bit = next_free
+                    bitstart = 0
+                elif cls._packed_:
+                    container_bit = next_free - next_free % 8
+                    bitstart = next_free - container_bit
+                else:
+                    container_bit = next_free - next_free % align_bits
+                    bitstart = next_free - container_bit
+
+                offset = container_bit // 8
 
                 if field[0]:  # skip recording if it's anonymous
                     offsets[field[0]] = offset

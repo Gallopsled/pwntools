@@ -9,6 +9,7 @@ from pwnlib.util.c_primitives.helpers import (
     BytesLike,
     Layout,
     OSFingerprint,
+    _align_up,
 )
 from pwnlib.util.packing import unpack
 
@@ -432,3 +433,48 @@ class ScalarType:
     double = mk_named_scalar('double', CDouble)
 
     wchar_t = mk_named_scalar('wchar_t', CWCharT)
+
+
+def _mk_unaligned_int(size: int) -> type[CInt]:
+    """
+    This is an internal factory function to generate types that for integers with
+    overflowed bitfields. This only happens when bitfield in packed struct crosses
+    integer boundary. For example, the member ``b`` in a struct defined with
+    ``struct __attribute__((packed)) { int a: 4; int b: 29; };`` actually takes
+    5-byte room instead of 4.
+
+    Arguments:
+        size: Passed into closure for a desired layout size.
+
+    Returns:
+        The generated unaligned scalar type.
+    """
+
+    def _closure(_cls, _ctx: OSFingerprint) -> Layout:
+        return Layout(size, 1)
+
+    type_name = f'unaligned{size * 8}_t'
+    return type(type_name, (CInt,), {'_calc_layout': classmethod(_closure)})
+
+
+UNALIGNED_TYPES: dict[int, type[CInt]] = {
+    size: _mk_unaligned_int(size) for size in range(1, 10)
+}
+"""
+Overflowed packed bitfields always align up to 1, and their offsets always start from
+which the byte they are in. The largest one is ``8 + 1`` bytes for unaligned
+``int64_t``, and the smallest one is ``1`` for compacted bitfield whose original
+type is larger than ``int8_t``, but the remaining room is smaller than the original
+type.
+
+Examples:
+    >>> overflowed = mk_anonymous_cstruct([
+    ...     ('a', (ScalarType.int, 4)),
+    ...     ('b', (ScalarType.int, 29))
+    ... ], True)
+    >>> type(overflowed()._pv_components['b']).__name__
+    'unaligned40_t'
+    >>> too_small = mk_anonymous_cstruct([('a', (ScalarType.int64_t, 4))], True)
+    >>> type(too_small()._pv_components['a']).__name__
+    'unaligned8_t'
+"""
