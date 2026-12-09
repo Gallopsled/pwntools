@@ -126,11 +126,12 @@ class CUnion(CompositeType):
 
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
+        # CUnion does not support bitfields as they are somewhat meaningless
         if len(cls._fields_) == 0 or all(not field[0] for field in cls._fields_):
             raise ValueError('No field in union or all fields are anonymous')
         elem_layouts = [field[1]._get_layout(ctx) for field in cls._fields_]
         if '_pv_variable' not in cls.__dict__:
-            # after variable is injected into fields
+            # _pv_variable is non-inheritable; see PwnValue._pv_variable.
             cls._pv_variable = all(
                 '_pv_variable' in field[1].__dict__ and field[1]._pv_variable
                 for field in cls._fields_

@@ -46,8 +46,11 @@ class PwnValue:
         Traceback (most recent call last):
         ...
         ValueError: view is smaller than the CInt (4)
+
     """
 
+    # One target is the common case, so keep a tuple; the second distinct
+    # context expands it to a dict. This is an optimization.
     _cache_: tuple[OSFingerprint, Layout] | dict[OSFingerprint, Layout]
     """
     Layout cache for each target (``context.arch`` + ``context.os``). For
@@ -59,12 +62,18 @@ class PwnValue:
     Optional specific alignment for the type itself. (Not for inner types.)
     Leave it unset to follow default compiler behavior.
 
+    This is looked up on the exact class only; it is intentionally not
+    inherited.  A subclass that needs a custom alignment must set its own.
+
     .. important::
         Child class may fill this field to override default alignment.
     """
     _pv_variable: bool
     """
     Only composite types can be variable.
+
+    This is looked up on the exact class only; it is intentionally not
+    inherited, so a fixed-size subclass of a variable type stays fixed.
     """
     _pv_buf: bytearray | None
     _pv_view: memoryview
@@ -110,8 +119,7 @@ class PwnValue:
         if len(self._pv_view) < self._pv_len:
             raise ValueError(f'view is smaller than the {_type(self)} ({self._pv_len})')
         if '_pv_variable' not in type(self).__dict__ or not type(self)._pv_variable:
-            # _pv_variable attribute for composite types has been initialized
-            # during _get_layout
+            # _pv_variable is non-inheritable; see PwnValue._pv_variable.
             self._pv_view = self._pv_view[: self._pv_len]
         elif '_pv_variable' in type(self).__dict__ and type(self)._pv_variable:
             self._pv_len = len(self._pv_view)

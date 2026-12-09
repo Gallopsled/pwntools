@@ -28,6 +28,33 @@ class CStruct(CompositeType):
     ``file['_flags']``. To get bytes representation of flags, write ``file[:4]``.
     See examples below.
 
+    Layout dirty hacks:
+        :py:meth:`CStruct._calc_layout` is ported from clang's Itanium record layout.
+        The following ABI details are intentional and are needed to match the
+        compiler:
+
+        * Normal bitfields live in the aligned storage unit of their declared
+          type.  ``BitField.start`` is relative to that unit and may be >= 8.
+        * ``packed`` and Apple armv7 (APCS-GNU) bitfields are byte-addressed and
+          may cross the declared type's storage unit.  Their view span may
+          therefore differ from ``sizeof(type)``.
+        * ARM/AArch64 Linux: anonymous and zero-width bitfields raise the
+          struct's alignment to the declared type.
+        * Apple armv7 (APCS-GNU): non-zero bitfields never raise struct
+          alignment; zero-width bitfields use a fixed 4-byte boundary and do
+          raise it, even when packed.
+        * Apple arm64: zero-length bitfield alignment is disabled, so anonymous
+          and zero-width fields do not raise struct alignment.  A zero-width
+          field still aligns the next member's offset; an anonymous field still
+          consumes bits.
+        * A 4-tuple in ``_fields_`` pins a field's offset.  This is a
+          c_primitives extension, not C.
+
+        References:
+            * https://github.com/llvm/llvm-project/blob/main/clang/lib/AST/RecordLayoutBuilder.cpp
+            * https://github.com/llvm/llvm-project/blob/main/clang/lib/Basic/Targets/ARM.cpp
+            * https://github.com/llvm/llvm-project/blob/main/clang/lib/Basic/Targets/AArch64.cpp
+
     Arguments:
         view: Pass an existing memory view so that variables will be placed on that
               region of memory later, or ``None`` to allocate a new region of memory
@@ -222,6 +249,7 @@ class CStruct(CompositeType):
     ) -> None:
         if not hasattr(self, '_fields_'):
             raise NotImplementedError('CStruct subclass must define _fields_')
+        # _align_ is non-inheritable; see PwnValue._align_.
         if self._packed_ and '_align_' in type(self).__dict__ and self._align_ != 1:
             raise AttributeError(
                 f"{_type(self)} can't be packed with alignment={self._align_}",
@@ -234,8 +262,8 @@ class CStruct(CompositeType):
         for field in self._fields_:
             name = field[0]
             if name not in self._pv_offsets:
-                # anonymous bitfields only reserve room in the layout, they hold no
-                # value on their own
+                # Anonymous fields (bitfields, and the extension used for
+                # explicit padding) reserve room but have no addressable value.
                 continue
             field_desc = field[1]
             field_type: PwnType = (
@@ -250,7 +278,8 @@ class CStruct(CompositeType):
                 assert issubclass(field_type, CInt)
                 bfsz = (bitfield.start + bitfield.length + 7) // 8
                 if off + size > self._pv_len or bfsz > size:
-                    # please refer to UNALIGNED_TYPES doctests for sample cases
+                    # Span may differ from sizeof(type); see CStruct
+                    # "Layout dirty hacks" and UNALIGNED_TYPES.
                     view = self._pv_view[off : off + bfsz]
                     value = UNALIGNED_TYPES[bfsz](view, self._pv_ctx, bitfield)
                 else:
@@ -261,23 +290,31 @@ class CStruct(CompositeType):
 
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
+        # ABI-specific bitfield rules and clang references are documented in
+        # "Layout dirty hacks" in the CStruct docstring.
         size = 0
         struct_align = 1
         offsets: dict[str, int] = {}
         bitfields: dict[str, BitField] = {}
 
-        # refer to clang ItaniumRecordLayoutBuilder
+        # `struct_bits` is clang's DataSize in bits; `unfilled` is
+        # UnfilledBitsInLastUnit.  A bitfield may share the tail of the current
+        # storage unit, so both are needed during placement.
         struct_bits = 0
         unfilled = 0
 
+        # ARM/AArch64/Darwin target flags; see CStruct "Layout dirty hacks".
         is_arm = ctx.arch in ('arm', 'thumb')
         is_aarch64 = ctx.arch == 'aarch64'
-        is_windows = ctx.os == 'windows'
         is_darwin = ctx.os == 'darwin'
+        # APCS zero-width marker; see CStruct "Layout dirty hacks".
         acps_zero = False
 
         is_variable = False
-        max_align = 1 if cls._packed_ else 0x100000  # larger than any alignment
+        # Mirrors clang's MaxFieldAlignment: `packed` clamps every member to 1.
+        # 0x100000 is a sentinel for "no pack limit"
+        max_align = 1 if cls._packed_ else 0x100000
+        # Only the explicit 4-tuple offset extension needs this
         is64b = ctx.bits == 64
         for field in cls._fields_:
             field_desc = field[1]
@@ -288,14 +325,18 @@ class CStruct(CompositeType):
                 layout = field_type._get_layout(ctx)
                 int_align = min(layout.align, max_align)
                 if len(field) == 4:
+                    # c_primitives extension: a 4-tuple pins the offset.  Do not
+                    # move the cursor backwards, because explicit fields may
+                    # deliberately overlap earlier ones.
                     offset = field[2] if is64b else field[3]
-                    # explicit field may overlap
                     struct_bits = max(struct_bits, (offset + layout.size) * 8)
                 else:
                     offset = _align_up((struct_bits + 7) // 8, int_align)
                     struct_bits = (offset + layout.size) * 8
 
-                if field[0]:  # skip recording if it's anonymous
+                # An anonymous field only reserves space; it is not an
+                # addressable member.
+                if field[0]:
                     offsets[field[0]] = offset
 
                 unfilled = 0
@@ -303,7 +344,6 @@ class CStruct(CompositeType):
                 is_variable = (
                     '_pv_variable' in field_type.__dict__ and field_type._pv_variable
                 )
-                struct_align = max(struct_align, layout.align)
 
             elif isinstance(field_desc, tuple):
                 # bitfield
@@ -314,7 +354,7 @@ class CStruct(CompositeType):
                 unit_bits = layout.size * 8
                 # fmt: off
                 if bitlen == 0:
-                    # 0-length bitfield
+                    # Zero-width ABI rule; see CStruct "Layout dirty hacks".
                     if field[0]:
                         raise ValueError("Only anonymous field ('') with bitlen == 0 "
                                          "is allowed to place a new field")
@@ -324,11 +364,12 @@ class CStruct(CompositeType):
                         next_free = _align_up(struct_bits - unfilled, layout.align * 8)
                     struct_bits = next_free
                     unfilled = 0
-                    # ctx.os != 'windows' here
+                    # APCS: raise only final alignment, not member alignment.
                     if is_arm and is_darwin:
                         struct_align = 4
                         acps_zero = True
                     elif is_arm or (is_aarch64 and not is_darwin):
+                        # AAPCS, except Apple arm64; see CStruct "Layout dirty hacks".
                         struct_align = max(struct_align, layout.align)
                     continue
                 if not issubclass(field_type, CInt):
@@ -341,25 +382,30 @@ class CStruct(CompositeType):
                 align_bits = layout.align * 8
                 next_free = struct_bits - unfilled
 
+                # APCS bitfields are packed; see CStruct "Layout dirty hacks".
                 packed_like = cls._packed_ or (is_arm and is_darwin)
 
                 if len(field) == 4:
+                    # c_primitives extension: a 4-tuple pins the bitfield's
+                    # storage-unit offset instead of letting the ABI place it.
                     next_free = (field[2] if is64b else field[3]) * 8
                 elif not packed_like and next_free % align_bits + bitlen > unit_bits:
-                    # the previous container can't hold current bitfield
-                    # or user set explicit offset
-                    # Note that packed bitfield may cross unit boundary,
-                    # as it is aligned up to 1 BIT
+                    # Non-packed bitfields reuse the current aligned unit only
+                    # when they fit; otherwise clang starts a new unit. Packed
+                    # (and APCS) bitfields continue at the next bit and may cross
+                    # the declared type's boundary.
                     next_free = _align_up(next_free, align_bits)
 
-                # max is meaningful only in explicit offset case
+                # Explicit offsets may overlap, so use max() to move the cursor
                 end_bit = next_free + bitlen
                 struct_bits = max(struct_bits, _align_up(end_bit, 8))
                 unfilled = struct_bits - end_bit
 
-                # calc offset and bitstart:
-                #     for normal bitfields, the offset is where the container starts
-                #     for packed bitfields, the offset is where the bit starts
+                # Storage-unit offset and bit start. For normal bitfields the
+                # container is the aligned declared-type unit (the CPU can load
+                # the full int/long there); `start` is relative to that unit and
+                # may be >= 8. For packed/APCS bitfields only the byte holding
+                # the first bit is meaningful.
                 if len(field) == 4:
                     container_bit = next_free
                     bitstart = 0
@@ -375,13 +421,14 @@ class CStruct(CompositeType):
                 offset = container_bit // 8
 
                 # fmt: off
-                if field[0]:  # skip recording if it's anonymous
+                if field[0]:
                     offsets[field[0]] = offset
                     bitfields[field[0]] = BitField(bitstart, bitlen)
+                    # APCS named bitfields do not raise alignment.
                     if not (is_arm and is_darwin):
                         struct_align = max(struct_align, layout.align)
                 elif (is_arm or is_aarch64) and not is_darwin:
-                    # anonymous bitfield alignment is ABI-relevant
+                    # ARM/AArch64 anonymous rule; see CStruct "Layout dirty hacks".
                     struct_align = max(struct_align, layout.align)
                 # fmt: on
 
@@ -392,13 +439,14 @@ class CStruct(CompositeType):
                 raise TypeError(f'Invalid field descriptor: {field!r}')
 
         if not offsets:
-            # meaningless, ask user to give up this useless struct
-            raise ValueError('No effective field in the struct')
+            # A struct made only of anonymous fields has no addressable member
+            raise ValueError('No addressable member in the struct')
         if '_pv_variable' not in cls.__dict__:
             cls._pv_variable = is_variable
         if '_align_' in cls.__dict__:
             align = cls._align_
         elif acps_zero:
+            # APCS zero boundary wins over packed; see CStruct "Layout dirty hacks".
             align = 4
         else:
             align = min(struct_align, max_align)

@@ -206,10 +206,11 @@ class CArray(CompositeType, Generic[CArrayItemT]):
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
         if '_pv_variable' not in cls.__dict__:
+            # _pv_variable is non-inheritable; see PwnValue._pv_variable.
             cls._pv_variable = cls._count_ == 0
         elem_layout = cls._type_._get_layout(ctx)
         align = cls._align_ if '_align_' in cls.__dict__ else elem_layout.align
-        size = cls._count_ * max(elem_layout.size, elem_layout.align)
+        size = cls._count_ * _align_up(elem_layout.size, elem_layout.align)
         return Layout(size, align)
 
     @overload
