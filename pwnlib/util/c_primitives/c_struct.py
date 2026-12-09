@@ -288,7 +288,9 @@ class CStruct(CompositeType):
                 else:
                     offset = _align_up((struct_bits + 7) // 8, int_align)
                     struct_bits = (offset + layout.size) * 8
-                offsets[field[0]] = offset
+
+                if field[0]:  # skip recording if it's anonymous
+                    offsets[field[0]] = offset
 
                 unfilled = 0
                 struct_align = max(struct_align, layout.align)
