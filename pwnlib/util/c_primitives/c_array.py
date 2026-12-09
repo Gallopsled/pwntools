@@ -1,19 +1,20 @@
 from collections.abc import Iterator
 from io import TextIOBase
-from typing import Any, Generic, overload
+from typing import Any, Generic, TypeVar, overload
 
-from pwnlib.util.c_primitives.c_base import (
-    CArrayItemT,
+from pwnlib.util.c_primitives.c_base import PwnValue
+from pwnlib.util.c_primitives.c_composite import CompositeType
+from pwnlib.util.c_primitives.c_scalar import CChar, CFloat, CInt, ScalarType
+from pwnlib.util.c_primitives.helpers import (
     BytesLike,
     Layout,
     OSFingerprint,
-    PwnValue,
     _align_up,
     _type,
 )
-from pwnlib.util.c_primitives.c_composite import CompositeType
-from pwnlib.util.c_primitives.c_scalar import CChar, CFloat, CInt, ScalarType
 from pwnlib.util.packing import unpack
+
+CArrayItemT = TypeVar('CArrayItemT', bound='PwnValue')
 
 
 class CArray(CompositeType, Generic[CArrayItemT]):

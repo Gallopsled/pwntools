@@ -5,17 +5,17 @@ from io import TextIOBase
 from typing import Any, overload
 
 from pwnlib.util.c_primitives.c_array import CArray
-from pwnlib.util.c_primitives.c_base import (
+from pwnlib.util.c_primitives.c_base import PwnValue
+from pwnlib.util.c_primitives.c_composite import CompositeType
+from pwnlib.util.c_primitives.c_scalar import ScalarType
+from pwnlib.util.c_primitives.helpers import (
     BytesLike,
     Layout,
     OSFingerprint,
     PwnType,
-    PwnValue,
     _align_up,
     _type,
 )
-from pwnlib.util.c_primitives.c_composite import CompositeType
-from pwnlib.util.c_primitives.c_scalar import ScalarType
 
 
 class CUnion(CompositeType):
@@ -210,7 +210,8 @@ class CUnion(CompositeType):
 
 
 def mk_anonymous_cunion(
-    fields: list[tuple[str, PwnType]], align: int = 0,
+    fields: list[tuple[str, PwnType]],
+    align: int = 0,
 ) -> type[CUnion]:
     """
     Factory function to generate an anonymous ``CUnion``.
