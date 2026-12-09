@@ -585,11 +585,11 @@ class tube(Timeout, Logger):
         Arguments:
             delims(bytes,tuple): Byte-string of delimiters characters, or list of delimiter byte-strings.
             drop(bool): Drop the line ending.  If :const:`True` it is removed from the end of the return value.
-            timeout(int): Timeout, in seconds.
+            timeout(float): :class:`~pwnlib.timeout.Timeout`, in seconds.
 
         Returns:
             All bytes received over the tube after ``delims`` was seen until the first
-            newline is received. Does not include the deliminator.
+            newline is received. Does not include the delimiter.
 
         Examples:
 
