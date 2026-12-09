@@ -143,13 +143,13 @@ class CStruct(CompositeType):
         '0x10101010'
         >>> b.fb = b''
         >>> b[:8]
-        b'\x00\x00\x00\x00\x00\x00\x00\x00'
-        >>> b.offsetof('fa') == b.offsetof('fb') == 0 and b.offsetof('fc') == 8
+        b'\xff\xff\xff\x00\x00\x00\x00\x00'
+        >>> b.offsetof('fa') == 0 and b.offsetof('fb') == 3 and b.offsetof('fc') == 8
         True
         >>> mk_anonymous_cstruct([('x', (ScalarType.uchar, 9))])()
         Traceback (most recent call last):
         ...
-        ValueError: Field 'x' takes bitsmore than it can hold (9 bits)
+        ValueError: Field 'x' takes bits more than it can hold (9 bits)
         >>> mk_anonymous_cstruct([('x', (mk_anonymous_carray(ScalarType.int, 1), 1))])()
         Traceback (most recent call last):
         ...
@@ -260,11 +260,12 @@ class CStruct(CompositeType):
         offsets: dict[str, int] = {}
         bitfields: dict[str, BitField] = {}
 
-        is_var = False
+        # refer to clang ItaniumRecordLayoutBuilder
+        struct_bits = 0
+        unfilled = 0
+
+        is_variable = False
         max_align = 1 if cls._packed_ else 0x100000  # larger than any alignment
-        bitstart = 0
-        # offset of the integer which holds the bitfields being placed
-        bitfield_offset = 0
         is64b = ctx.bits == 64
         for field in cls._fields_:
             field_desc = field[1]
@@ -276,9 +277,19 @@ class CStruct(CompositeType):
                 int_align = min(layout.align, max_align)
                 if len(field) == 4:
                     offset = field[2] if is64b else field[3]
+                    # explicit field may overlap
+                    struct_bits = max(struct_bits, (offset + layout.size) * 8)
                 else:
-                    offset = _align_up(size, int_align)
+                    offset = _align_up((struct_bits + 7) // 8, int_align)
+                    struct_bits = (offset + layout.size) * 8
                 offsets[field[0]] = offset
+
+                unfilled = 0
+                struct_align = max(struct_align, layout.align)
+                is_variable = (
+                    '_pv_variable' in field_type.__dict__ and field_type._pv_variable
+                )
+                struct_align = max(struct_align, layout.align)
 
             elif isinstance(field_desc, tuple):
                 # bitfield
@@ -286,55 +297,69 @@ class CStruct(CompositeType):
                 field_type = field_desc[0]
                 layout = field_type._get_layout(ctx)
                 int_align = min(layout.align, max_align)
-                max_bitlen = layout.size * 8
+                unit_bits = layout.size * 8
                 # fmt: off
                 if bitlen == 0:
+                    # 0-length bitfield
                     if field[0]:
-                        raise ValueError("Only anonymous field ('') with "
-                                         "bitlen == 0 is allowed to place a "
-                                         "new field")
-                    bitstart = 0
+                        raise ValueError("Only anonymous field ('') with bitlen == 0 "
+                                         "is allowed to place a new field")
+                    next_free = _align_up(struct_bits - unfilled, layout.align * 8)
+                    struct_bits = next_free
+                    unfilled = 0
+                    if ctx.arch in ('arm', 'thumb', 'aarch64') and ctx.os != 'windows':
+                        struct_align = max(struct_align, layout.align)
                     continue
                 if not issubclass(field_type, CInt):
                     raise ValueError('Only integer type supports bitfield')
-                if bitlen > max_bitlen or bitlen < 0:
-                    raise ValueError(f"Field '{field[0]}' takes bits"
+                if bitlen > unit_bits or bitlen < 0:
+                    raise ValueError(f"Field '{field[0]}' takes bits "
                                      f"more than it can hold ({bitlen} bits)")
                 # fmt: on
 
-                if bitstart + bitlen > max_bitlen or len(field) == 4:
-                    # the previous container can't hold current bitfield
-                    # or user set explicit offset
-                    bitstart = 0
+                align_bits = layout.align * 8
+                next_free = struct_bits - unfilled
 
                 if len(field) == 4:
-                    offset = field[2] if is64b else field[3]
-                    # explicit alignment, don't re-align when updating size
-                    int_align = 1
-                elif bitstart and bitlen:
-                    # adjacent bitfields and they are fit in one real field
-                    offset = bitfield_offset
-                else:
-                    offset = _align_up(size, int_align)
+                    next_free = (field[2] if is64b else field[3]) * 8
+                if not cls._packed_ and next_free % align_bits + bitlen > unit_bits:
+                    # the previous container can't hold current bitfield
+                    # or user set explicit offset
+                    # Note that packed bitfield may cross unit boundary,
+                    # as it is aligned up to 1 BIT
+                    next_free = _align_up(next_free, align_bits)
+
+                # max is meaningful only in explicit offset case
+                end_bit = next_free + bitlen
+                struct_bits = max(struct_bits, _align_up(end_bit, 8))
+                unfilled = struct_bits - end_bit
+
+                offset = next_free // 8
+                bitstart = next_free % 8
+
                 if field[0]:  # skip recording if it's anonymous
                     offsets[field[0]] = offset
                     bitfields[field[0]] = BitField(bitstart, bitlen)
-                bitstart += bitlen
-                bitfield_offset = offset
+                    struct_align = max(struct_align, layout.align)
+                elif ctx.arch in ('arm', 'aarch64', 'thumb') and ctx.os != 'windows':
+                    # anonymous bitfield alignment is ABI-relevant
+                    struct_align = max(struct_align, layout.align)
 
-            # struct { long x:4; int y:8; } may lead to size decrease
-            size = max(size, _align_up(offset + layout.size, int_align))
-            struct_align = max(struct_align, layout.align)
-            is_var = '_pv_variable' in field_type.__dict__ and field_type._pv_variable
+                # bitfield is not composite type
+                is_variable = False
+
+            else:
+                raise TypeError(f'Invalid field descriptor: {field!r}')
 
         if not offsets:
             raise ValueError('No effective field in the struct')
         if '_pv_variable' not in cls.__dict__:
-            cls._pv_variable = is_var
+            cls._pv_variable = is_variable
         if '_align_' in cls.__dict__:
             align = cls._align_
         else:
             align = min(struct_align, max_align)
+        size = _align_up((struct_bits + 7) // 8, align)
         return Layout(_align_up(size, align), align, offsets, bitfields)
 
     def __setattr__(self, name: str, value: Any, /) -> None:
