@@ -1477,8 +1477,11 @@ from ctypes import *; libc = CDLL('libc.so.6'); print(libc.getenv(%r))
 
         if self.sftp:
             try:
-                self.sftp.get(remote, local, update)
-                return
+                with tempfile.NamedTemporaryFile(delete=False) as fd:
+                    self.sftp.get(remote, fd.name, update)
+                    # Avoid race condition where the cache file is used before it is fully written.
+                    shutil.move(fd.name, local)
+                    return
             except IOError:
                 pass
 
@@ -1512,8 +1515,11 @@ from ctypes import *; libc = CDLL('libc.so.6'); print(libc.getenv(%r))
             h.failure('Could not download file %r (%r)' % (remote, result))
             return
 
-        with open(local, 'wb') as fd:
+        with tempfile.NamedTemporaryFile(delete=False) as fd:
             fd.write(data)
+            fd.flush()
+            # Avoid race condition where the cache file is used before it is fully written.
+            shutil.move(fd.name, local)
 
     def _download_to_cache(self, remote, p, fingerprint=True):
 

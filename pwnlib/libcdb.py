@@ -382,8 +382,7 @@ def _check_elf_cache(cache_type, search_target, search_type):
     # Ensure that the cache directory exists
     cache_dir = os.path.join(context.cache_dir, cache_type, search_type)
 
-    if not os.path.isdir(cache_dir):
-        os.makedirs(cache_dir)
+    os.makedirs(cache_dir, exist_ok=True)
 
     # If we already downloaded the file, and it looks even passingly like
     # a valid ELF file, return it.
@@ -708,8 +707,7 @@ def download_libraries(libc_path: BytesPath, unstrip: bool = True, extra_mirrors
 
     # Handle caching and don't redownload if it already exists.
     cache_dir = os.path.join(context.cache_dir, 'libcdb_libs')
-    if not os.path.isdir(cache_dir):
-        os.makedirs(cache_dir)
+    os.makedirs(cache_dir, exist_ok=True)
 
     cache_dir = os.path.join(cache_dir, enhex(libc.buildid))
     if os.path.exists(cache_dir):
@@ -738,8 +736,7 @@ def download_libraries(libc_path: BytesPath, unstrip: bool = True, extra_mirrors
             continue
 
         # Create target cache directory to extract files into
-        if not os.path.isdir(cache_dir):
-            os.makedirs(cache_dir)
+        os.makedirs(cache_dir, exist_ok=True)
 
         try:
             # Extract the archive

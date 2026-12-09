@@ -813,8 +813,7 @@ def asm(shellcode, vma = 0, extract = True, shared = False):
     cache_file = None
     if context.cache_dir:
         cache_dir = os.path.join(context.cache_dir, 'asm-cache')
-        if not os.path.isdir(cache_dir):
-            os.makedirs(cache_dir)
+        os.makedirs(cache_dir, exist_ok=True)
 
         # Include the context in the hash in addition to the shellcode
         hash_params = f'{vma}_{extract}_{shared}_{__version__}'

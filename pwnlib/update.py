@@ -97,9 +97,7 @@ def cache_file() -> str | None:
         return None
 
     cache_file = os.path.join(cache_dir, 'update')
-
-    if not os.path.isdir(cache_dir):
-        os.makedirs(cache_dir)
+    os.makedirs(cache_dir, exist_ok=True)
 
     if not os.path.exists(cache_file):
         write(cache_file, '')
