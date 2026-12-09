@@ -208,7 +208,7 @@ class CArray(CompositeType, Generic[CArrayItemT]):
         if '_pv_variable' not in cls.__dict__:
             cls._pv_variable = cls._count_ == 0
         elem_layout = cls._type_._get_layout(ctx)
-        align = cls._align_ if hasattr(cls, '_align_') else elem_layout.align
+        align = cls._align_ if '_align_' in cls.__dict__ else elem_layout.align
         size = cls._count_ * max(elem_layout.size, elem_layout.align)
         return Layout(size, align)
 

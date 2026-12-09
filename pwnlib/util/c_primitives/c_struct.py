@@ -222,7 +222,7 @@ class CStruct(CompositeType):
     ) -> None:
         if not hasattr(self, '_fields_'):
             raise NotImplementedError('CStruct subclass must define _fields_')
-        if self._packed_ and hasattr(self, '_align_') and self._align_ != 1:
+        if self._packed_ and '_align_' in self.__dict__ and self._align_ != 1:
             raise AttributeError(
                 f"{_type(self)} can't be packed with alignment={self._align_}",
             )
@@ -331,7 +331,10 @@ class CStruct(CompositeType):
             raise ValueError('No effective field in the struct')
         if '_pv_variable' not in cls.__dict__:
             cls._pv_variable = is_var
-        align = cls._align_ if hasattr(cls, '_align_') else min(struct_align, max_align)
+        if '_align_' in cls.__dict__:
+            align = cls._align_
+        else:
+            align = min(struct_align, max_align)
         return Layout(_align_up(size, align), align, offsets, bitfields)
 
     def __setattr__(self, name: str, value: Any, /) -> None:
@@ -445,7 +448,7 @@ def mk_anonymous_cstruct(
     packed: bool = False,
     align: int = 0,
 ) -> type[CStruct]:
-    """
+    r"""
     Factory function to generate an anonymous ``CStruct``.
 
     Arguments:
@@ -454,10 +457,40 @@ def mk_anonymous_cstruct(
         align: An optional specified alignment for the struct.
 
     Examples:
-        >>> from pwnlib.util.c_primitives import mk_anonymous_cstruct, ScalarType
-        >>> mk_anonymous_cstruct([('aaa', ScalarType.int)])()
+        >>> from pwnlib.util.c_primitives import *
+        >>> xchar = mk_anonymous_cstruct([('x', ScalarType.char)], align=4)
+        >>> packed_dchar = mk_anonymous_cstruct([
+        ...     ('y', ScalarType.char),
+        ...     ('z', xchar),
+        ... ], packed=True)
+        >>> dchar = mk_anonymous_cstruct([
+        ...     ('y', ScalarType.char),
+        ...     ('z', xchar),
+        ... ], packed=False)
+        >>> qchar1 = mk_anonymous_cstruct([
+        ...     ('u', ScalarType.char),
+        ...     ('v', ScalarType.char),
+        ...     ('w', packed_dchar)
+        ... ])
+        >>> qchar2 = mk_anonymous_cstruct([
+        ...     ('u', ScalarType.char),
+        ...     ('v', ScalarType.char),
+        ...     ('w', dchar)
+        ... ])
+        >>> len(qchar1()), qchar1().offsetof('w'), qchar1().w.offsetof('z')
+        (7, 2, 1)
+        >>> len(qchar2()), qchar2().offsetof('w'), qchar2().w.offsetof('z')
+        (12, 4, 4)
+        >>> qchar2()
         {
-          +0x0 aaa = 0x0,
+          +0x0 u = 0x0 '\x00',
+          +0x1 v = 0x0 '\x00',
+          +0x4 w = {
+            +0x0 y = 0x0 '\x00',
+            +0x4 z = {
+              +0x0 x = 0x0 '\x00',
+            },
+          },
         }
     """
     members: dict[str, Any] = {'_fields_': fields}

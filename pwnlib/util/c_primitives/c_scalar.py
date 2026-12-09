@@ -96,7 +96,7 @@ class CInt(PwnValue):
 
     @classmethod
     def _calc_layout(cls, _: OSFingerprint) -> Layout:
-        align = 4 if not hasattr(cls, '_align_') else cls._align_
+        align = 4 if '_align_' not in cls.__dict__ else cls._align_
         return Layout(4, align)
 
     def _print_to_stream(self, s: TextIOBase, _v: bool, _indent: int) -> None:
@@ -120,7 +120,7 @@ class CChar(CInt):
 
     @classmethod
     def _calc_layout(cls, _: OSFingerprint) -> Layout:
-        align = 1 if not hasattr(cls, '_align_') else cls._align_
+        align = 1 if '_align_' not in cls.__dict__ else cls._align_
         return Layout(1, align)
 
     def _print_to_stream(self, s: TextIOBase, v: bool, indent: int) -> None:
@@ -165,7 +165,7 @@ class CBool(CInt):
 
     @classmethod
     def _calc_layout(cls, _: OSFingerprint) -> Layout:
-        align = 1 if not hasattr(cls, '_align_') else cls._align_
+        align = 1 if '_align_' not in cls.__dict__ else cls._align_
         return Layout(1, align)
 
     def _print_to_stream(self, s: TextIOBase, _v: bool, _indent: int) -> None:
@@ -190,7 +190,7 @@ class CShort(CInt):
 
     @classmethod
     def _calc_layout(cls, _: OSFingerprint) -> Layout:
-        align = 2 if not hasattr(cls, '_align_') else cls._align_
+        align = 2 if '_align_' not in cls.__dict__ else cls._align_
         return Layout(2, align)
 
 
@@ -204,7 +204,7 @@ class CLong(CInt):
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
         size = 4 if ctx.os == 'windows' else ctx.bits // 8
         align = 4 if ctx.os == 'windows' else ctx.bits // 8
-        align = align if not hasattr(cls, '_align_') else cls._align_
+        align = align if '_align_' not in cls.__dict__ else cls._align_
         return Layout(size, align)
 
 
@@ -218,7 +218,7 @@ class CLongLong(CInt):
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
         align = 4 if ctx.arch == 'i386' and ctx.os != 'windows' else 8
-        align = align if not hasattr(cls, '_align_') else cls._align_
+        align = align if '_align_' not in cls.__dict__ else cls._align_
         return Layout(8, align)
 
 
@@ -232,7 +232,7 @@ class CVoidP(CInt):
 
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
-        align = ctx.bits // 8 if not hasattr(cls, '_align_') else cls._align_
+        align = ctx.bits // 8 if '_align_' not in cls.__dict__ else cls._align_
         return Layout(ctx.bits // 8, align)
 
 
@@ -246,7 +246,7 @@ class CWCharT(CInt):
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
         align = 2 if ctx.os == 'windows' else 4
-        align = align if not hasattr(cls, '_align_') else cls._align_
+        align = align if '_align_' not in cls.__dict__ else cls._align_
         if ctx.os == 'windows':
             return Layout(2, align)  # Windows use UTF-16
         return Layout(4, align)  # Linux use UCS-4
@@ -299,7 +299,7 @@ class CFloat(PwnValue):
 
     @classmethod
     def _calc_layout(cls, _: OSFingerprint) -> Layout:
-        align = 4 if not hasattr(cls, '_align_') else cls._align_
+        align = 4 if '_align_' not in cls.__dict__ else cls._align_
         return Layout(4, align)
 
     def _print_to_stream(self, s: TextIOBase, _v: bool, _indent: int) -> None:
@@ -327,7 +327,7 @@ class CDouble(CFloat):
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
         align = 4 if ctx.arch == 'i386' and ctx.os != 'windows' else 8
-        align = align if not hasattr(cls, '_align_') else cls._align_
+        align = align if '_align_' not in cls.__dict__ else cls._align_
         return Layout(8, align)
 
 
