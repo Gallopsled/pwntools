@@ -76,6 +76,7 @@ The table below shows which release corresponds to each branch, and what date th
 
 ## 5.0.0 (`dev`)
 
+- [#2827][2827] fix(rop): account for NUL terminator when sizing `AppendedArgument` strings
 - [#2798][2798] fix(flag, adb): NameError in `submit_flag` with a flag file and in `Kernel.enable_uart`
 - [#2780][2780] fix(encoders): handle unavailable xor encodings and fallback
 - [#2789][2789] feat(errno): support `-c/--context` to look up errno values for other architectures
@@ -215,6 +216,7 @@ The table below shows which release corresponds to each branch, and what date th
 [2807]: https://github.com/Gallopsled/pwntools/pull/2807
 [2811]: https://github.com/Gallopsled/pwntools/pull/2811
 [2797]: https://github.com/Gallopsled/pwntools/pull/2797
+[2827]: https://github.com/Gallopsled/pwntools/pull/2827
 
 ## 4.15.1 (`stable`)
 
