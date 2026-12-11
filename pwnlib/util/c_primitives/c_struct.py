@@ -348,70 +348,53 @@ class CStruct(CompositeType):
                     '_pv_variable' in field_type.__dict__ and field_type._pv_variable
                 )
                 last_sized_bitfield = False
+                continue
 
-            elif isinstance(field_desc, tuple):
-                # bitfield
-                bitlen = field_desc[1]
-                field_type = field_desc[0]
-                layout = field_type._get_layout(ctx)
-                int_align = min(layout.align, max_align)
-                unit_bits = layout.size * 8
-                # fmt: off
-                if not issubclass(field_type, CInt):
-                    raise ValueError('Only integer type supports bitfield')
-                if bitlen > unit_bits or bitlen < 0:
-                    raise ValueError(f"Field '{field[0]}' takes bits "
-                                     f"more than it can hold ({bitlen} bits)")
+            if not isinstance(field_desc, tuple) or len(field_desc) != 2:
+                raise TypeError(f'Invalid field descriptor: {field!r}')
 
+            # bitfield
+            bitlen = field_desc[1]
+            field_type = field_desc[0]
+            layout = field_type._get_layout(ctx)
+            int_align = min(layout.align, max_align)
+            unit_bits = layout.size * 8
+            # fmt: off
+            if not issubclass(field_type, CInt):
+                raise ValueError('Only integer type supports bitfield')
+            if bitlen > unit_bits or bitlen < 0:
+                raise ValueError(f"Field '{field[0]}' takes bits "
+                                 f"more than it can hold ({bitlen} bits)")
+            if bitlen == 0 and field[0]:
+                raise ValueError("Only anonymous field ('') with bitlen == 0 "
+                                 "is allowed to place a new field")
+            # fmt: on
 
-                # Zero-width bitfield ABI rule; see CStruct "Layout dirty hacks".
+            if is_windows:
+                # MSVC struct layout
                 if bitlen == 0:
-                    if field[0]:
-                        raise ValueError("Only anonymous field ('') with bitlen == 0 "
-                                         "is allowed to place a new field")
-
+                    # Zero-width bitfield ABI rule; see CStruct "Layout dirty hacks".
                     if is_windows and not last_sized_bitfield:
                         continue
                     last_sized_bitfield = False
 
-                    if is_windows:
-                        unit_align = min(layout.align, max_align)
-                        next_free = _align_up((struct_bits + 7) // 8, unit_align) * 8
-                    elif is_arm and is_darwin:
-                        next_free = _align_up(struct_bits - unfilled, 32)
-                    else:
-                        next_free = _align_up(struct_bits - unfilled, layout.align * 8)
+                    unit_align = min(layout.align, max_align)
+                    next_free = _align_up((struct_bits + 7) // 8, unit_align) * 8
 
                     struct_bits = next_free
                     unfilled = 0
 
-                    # APCS: raise only final alignment, not member alignment.
-                    if is_arm and is_darwin:
-                        struct_align = 4
-                        acps_zero = True
-                    elif is_windows or is_arm or (is_aarch64 and not is_darwin):
-                        # Windows MSVC, AAPCS, except Apple arm64;
-                        # see CStruct "Layout dirty hacks".
-                        struct_align = max(struct_align, layout.align)
+                    struct_align = max(struct_align, layout.align)
                     continue
-                # fmt: on
 
                 # Non-zero-width bitfield ABI rule
                 align_bits = layout.align * 8
                 next_free = struct_bits - unfilled
 
-                # APCS bitfields are packed; see CStruct "Layout dirty hacks".
-                packed_like = cls._packed_ or (is_arm and is_darwin)
-
-                msvc_need_unit = is_windows and (
+                msvc_need_unit = (
                     not last_sized_bitfield
                     or layout.size != last_field_size
                     or bitlen > unfilled
-                )
-                sysv_need_unit = (
-                    not is_windows
-                    and not packed_like
-                    and next_free % align_bits + bitlen > unit_bits
                 )
 
                 if len(field) == 4:
@@ -421,19 +404,10 @@ class CStruct(CompositeType):
                 elif msvc_need_unit:
                     unit_align = min(layout.align, max_align)
                     next_free = _align_up((struct_bits + 7) // 8, unit_align) * 8
-                elif sysv_need_unit:
-                    # Non-packed bitfields reuse the current aligned unit only
-                    # when they fit; otherwise clang starts a new unit. Packed
-                    # (and APCS) bitfields continue at the next bit and may cross
-                    # the declared type's boundary.
-                    next_free = _align_up(next_free, align_bits)
 
                 # Explicit offsets may overlap, so use max() to move the cursor
-                bitfield_align = 8 if not is_windows or cls._packed_ else align_bits
                 end_bit = next_free + bitlen
-                if not is_windows:
-                    struct_bits = max(struct_bits, _align_up(end_bit, 8))
-                elif next_free >= struct_bits:
+                if next_free >= struct_bits:
                     struct_bits = max(struct_bits, next_free) + unit_bits
 
                 unfilled = struct_bits - end_bit
@@ -446,12 +420,79 @@ class CStruct(CompositeType):
                 if len(field) == 4:
                     container_bit = next_free
                     bitstart = 0
-                elif is_windows:
+                else:
                     container_bit = struct_bits - unit_bits
                     bitstart = next_free - container_bit
-                elif packed_like or (
-                    ctx.arch in ('arm', 'thumb') and ctx.os == 'darwin'
-                ):
+
+                offset = container_bit // 8
+
+                if field[0]:
+                    # Named bitfield
+                    offsets[field[0]] = offset
+                    bitfields[field[0]] = BitField(bitstart, bitlen)
+
+                struct_align = max(struct_align, layout.align)
+                last_sized_bitfield = True
+                last_field_size = layout.size
+
+            else:
+                # SysV struct layout
+                if bitlen == 0:
+                    # Zero-width bitfield ABI rule; see CStruct "Layout dirty hacks".
+                    if is_arm and is_darwin:
+                        next_free = _align_up(struct_bits - unfilled, 32)
+                    else:
+                        next_free = _align_up(struct_bits - unfilled, layout.align * 8)
+
+                    struct_bits = next_free
+                    unfilled = 0
+
+                    # APCS: raise only final alignment, not member alignment.
+                    if is_arm and is_darwin:
+                        struct_align = 4
+                        acps_zero = True
+                    elif is_arm or (is_aarch64 and not is_darwin):
+                        # AAPCS, except Apple arm64; see CStruct "Layout dirty hacks".
+                        struct_align = max(struct_align, layout.align)
+                    continue
+
+                # Non-zero-width bitfield ABI rule
+                align_bits = layout.align * 8
+                next_free = struct_bits - unfilled
+
+                # APCS bitfields are packed; see CStruct "Layout dirty hacks".
+                packed_like = cls._packed_ or (is_arm and is_darwin)
+
+                sysv_need_unit = (
+                    not packed_like and next_free % align_bits + bitlen > unit_bits
+                )
+
+                if len(field) == 4:
+                    # c_primitives extension: a 4-tuple pins the bitfield's
+                    # storage-unit offset instead of letting the ABI place it.
+                    next_free = (field[2] if is64b else field[3]) * 8
+                elif sysv_need_unit:
+                    # Non-packed bitfields reuse the current aligned unit only
+                    # when they fit; otherwise clang starts a new unit. Packed
+                    # (and APCS) bitfields continue at the next bit and may cross
+                    # the declared type's boundary.
+                    next_free = _align_up(next_free, align_bits)
+
+                # Explicit offsets may overlap, so use max() to move the cursor
+                end_bit = next_free + bitlen
+                struct_bits = max(struct_bits, _align_up(end_bit, 8))
+
+                unfilled = struct_bits - end_bit
+
+                # Storage-unit offset and bit start. For normal bitfields the
+                # container is the aligned declared-type unit (the CPU can load
+                # the full int/long there); `start` is relative to that unit and
+                # may be >= 8. For packed/APCS bitfields only the byte holding
+                # the first bit is meaningful.
+                if len(field) == 4:
+                    container_bit = next_free
+                    bitstart = 0
+                elif packed_like:
                     container_bit = next_free - next_free % 8
                     bitstart = next_free - container_bit
                 else:
@@ -460,7 +501,6 @@ class CStruct(CompositeType):
 
                 offset = container_bit // 8
 
-                # fmt: off
                 if field[0]:
                     # Named bitfield
                     offsets[field[0]] = offset
@@ -468,19 +508,13 @@ class CStruct(CompositeType):
                     # APCS named bitfields do not raise alignment.
                     if not (is_arm and is_darwin):
                         struct_align = max(struct_align, layout.align)
-                elif is_windows or ((is_arm or is_aarch64) and not is_darwin):
+                elif (is_arm or is_aarch64) and not is_darwin:
                     # ARM/AArch64 anonymous bitfield rule;
                     # see CStruct "Layout dirty hacks".
                     struct_align = max(struct_align, layout.align)
-                # fmt: on
 
-                # bitfield is not composite type
-                is_variable = False
-                last_sized_bitfield = True
-                last_field_size = layout.size
-
-            else:
-                raise TypeError(f'Invalid field descriptor: {field!r}')
+            # (out of if-else) bitfield is not composite type
+            is_variable = False
 
         if not offsets:
             # A struct made only of anonymous fields has no addressable member
