@@ -82,6 +82,13 @@ class AppendedArgument(Unresolved):
         >>> u = AppendedArgument([[[[[[[[[b'pointers!']]]]]]]]], 1000)
         >>> u.resolve()
         [1008, 1016, 1024, 1032, 1040, 1048, 1056, 1064, b'pointers!\x00$$$$$$']
+
+        Strings with a length that is a multiple of the word size still need
+        room for their NUL terminator.
+
+        >>> u = AppendedArgument([[b'hello!!!'], [b'world']], 1000)
+        >>> u.resolve()
+        [1016, 1032, b'hello!!!\x00$$$$$$$', b'world\x00$$']
     """
     #: The values to be placed at a known location
     #:
@@ -107,7 +114,7 @@ class AppendedArgument(Unresolved):
                 if isinstance(v, str):
                     v = packing._need_bytes(v)
                 try:
-                    self.size += align(context.bytes, len(v))
+                    self.size += align(context.bytes, len(v) + 1)
                 except TypeError: # no 'len'
                     self.size += context.bytes
         for v in value:
