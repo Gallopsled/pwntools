@@ -20,6 +20,8 @@ yes | sdkmanager --sdk_root="$ANDROID_HOME" --install "system-images;$ANDROIDV;d
 yes | sdkmanager --sdk_root="$ANDROID_HOME" --licenses
 
 echo no | avdmanager --verbose create avd --name android-$ANDROID_ABI --force --abi "default/$ANDROID_ABI" --package "system-images;$ANDROIDV;default;$ANDROID_ABI"
+# Newer emulator versions require opting into TCG when hardware acceleration is unavailable.
+export ANDROID_I_WANT_MY_TCG=yes
 emulator -avd android-$ANDROID_ABI -no-window -no-boot-anim -read-only -no-audio -no-window -no-snapshot -gpu off -accel off -no-metrics &
 adb wait-for-device
 adb shell id
