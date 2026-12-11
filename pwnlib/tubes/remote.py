@@ -1,6 +1,9 @@
 import socket
 import socks
 
+from typing import Any
+
+from pwnlib.context import context
 from pwnlib.log import getLogger
 from pwnlib.timeout import Timeout
 from pwnlib.tubes.sock import sock
@@ -113,12 +116,74 @@ class remote(sock):
                     ssl_args["server_hostname"] = host
                 self.sock = ssl_context.wrap_socket(self.sock,**ssl_args)
 
+    @staticmethod
+    def _getaddrinfo(host: str, port: int | str, fam: int = 0, typ: int = 0,
+                     proto: int = 0, flags: int = 0) -> list[tuple[Any, ...]]:
+        r"""Like :func:`socket.getaddrinfo`, but can be interrupted with ``Ctrl-C``.
+
+        On a flaky network, :func:`socket.getaddrinfo` can block for a long time,
+        and Python cannot raise :exc:`KeyboardInterrupt` while the calling thread
+        is stuck inside of it. The name resolution therefore runs in a daemon
+        thread, which the calling thread waits for in short slices. If the wait
+        is interrupted, the resolver thread is abandoned. As a daemon thread, it
+        does not keep the interpreter from exiting.
+
+        Examples:
+
+            >>> import socket
+            >>> res = remote._getaddrinfo('127.0.0.1', 80, socket.AF_INET, socket.SOCK_STREAM)
+            >>> res[0][4]
+            ('127.0.0.1', 80)
+
+            Resolution errors are raised in the calling thread.
+
+            >>> remote._getaddrinfo('localhost', 'no-such-service')
+            Traceback (most recent call last):
+            ...
+            gaierror: ...
+
+            A hanging resolution can be interrupted.
+
+            >>> import _thread, threading, time
+            >>> def hanging_getaddrinfo(*args):
+            ...     time.sleep(5)
+            >>> getaddrinfo, socket.getaddrinfo = socket.getaddrinfo, hanging_getaddrinfo
+            >>> threading.Timer(0.5, _thread.interrupt_main).start()
+            >>> try:
+            ...     remote._getaddrinfo('example.com', 80)
+            ... except KeyboardInterrupt:
+            ...     print('interrupted')
+            ... finally:
+            ...     socket.getaddrinfo = getaddrinfo
+            interrupted
+        """
+        outcome: dict[str, Any] = {}
+
+        def resolve() -> None:
+            try:
+                outcome['result'] = socket.getaddrinfo(host, port, fam, typ, proto, flags)
+            except BaseException as e:
+                outcome['error'] = e
+
+        resolver = context.Thread(target=resolve, name='pwntools getaddrinfo')
+        resolver.daemon = True
+        resolver.start()
+
+        # Waiting in short slices keeps the calling thread responsive to Ctrl-C
+        # on all platforms, even if the resolver never returns.
+        while resolver.is_alive():
+            resolver.join(timeout=0.1)
+
+        if 'error' in outcome:
+            raise outcome['error']
+        return outcome['result']
+
     def _connect(self, fam, typ):
         sock    = None
         timeout = self.timeout
 
         with self.waitfor('Opening connection to %s on port %s' % (self.rhost, self.rport)) as h:
-            for res in socket.getaddrinfo(self.rhost, self.rport, fam, typ, 0, socket.AI_PASSIVE):
+            for res in self._getaddrinfo(self.rhost, self.rport, fam, typ, 0, socket.AI_PASSIVE):
                 self.family, self.type, self.proto, _canonname, sockaddr = res
 
                 if self.type not in [socket.SOCK_STREAM, socket.SOCK_DGRAM]:
