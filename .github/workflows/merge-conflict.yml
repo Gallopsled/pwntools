@@ -2,6 +2,10 @@ name: Check for merge markers
 on:
   pull_request:
     types: [synchronize]
+
+permissions:
+  contents: read
+
 env:
   GITHUB_BASE: origin/${{ github.event.pull_request.base.ref }}
 
@@ -13,9 +17,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 5
     steps:
-    - uses: actions/checkout@v7
+    - uses: actions/checkout@v7.0.1
       with:
         fetch-depth: 0
+        persist-credentials: false
 
     - name: Check for merge conflict markers commited
       run: |

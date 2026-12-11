@@ -1,6 +1,9 @@
 name: PyLint
 on: [pull_request]
 
+permissions:
+  contents: read
+
 jobs:
   build:
     strategy:
@@ -10,10 +13,12 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
-    - uses: actions/checkout@v7
+    - uses: actions/checkout@v7.0.1
+      with:
+        persist-credentials: false
 
     - name: Set up Python ${{ matrix.python-version }}
-      uses: actions/setup-python@v7
+      uses: actions/setup-python@v7.1.0
       with:
         python-version: ${{ matrix.python-version }}
         cache: 'pip'
