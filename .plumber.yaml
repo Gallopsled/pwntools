@@ -1,0 +1,8 @@
+# Plumber configuration. Every check keeps its default, apart from the entry below.
+extends: plumber:default
+
+github:
+  controls:
+    # Enable when "dev" branch is protected
+    branchMustBeProtected:
+      enabled: false
