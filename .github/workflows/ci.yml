@@ -36,7 +36,6 @@ jobs:
 
     - name: Git History
       run: |
-        git fetch origin
         git log --oneline --graph -10
 
     - name: Fix libcdb-cache permissions
