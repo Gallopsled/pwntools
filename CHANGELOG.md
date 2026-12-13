@@ -76,6 +76,7 @@ The table below shows which release corresponds to each branch, and what date th
 
 ## 5.0.0 (`dev`)
 
+- [#2831][2831] fix(shellcraft): fix LoongArch64 `s5`-`s8` register names in `registers.py`
 - [#2827][2827] fix(rop): account for NUL terminator when sizing `AppendedArgument` strings
 - [#2798][2798] fix(flag, adb): NameError in `submit_flag` with a flag file and in `Kernel.enable_uart`
 - [#2780][2780] fix(encoders): handle unavailable xor encodings and fallback
@@ -217,6 +218,7 @@ The table below shows which release corresponds to each branch, and what date th
 [2811]: https://github.com/Gallopsled/pwntools/pull/2811
 [2797]: https://github.com/Gallopsled/pwntools/pull/2797
 [2827]: https://github.com/Gallopsled/pwntools/pull/2827
+[2831]: https://github.com/Gallopsled/pwntools/pull/2831
 
 ## 4.15.1 (`stable`)
 
