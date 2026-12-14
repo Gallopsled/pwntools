@@ -700,6 +700,27 @@ class ContextType(object):
 
     @property
     def native(self):
+        """
+        Whether the target architecture can run natively on the host.
+
+        Examples:
+
+            >>> from unittest.mock import patch
+            >>> with patch('platform.machine', return_value='x86_64'):
+            ...     with context.local(arch='amd64'):
+            ...         context.native
+            ...     with context.local(arch='i386'):
+            ...         context.native
+            True
+            True
+            >>> with patch('platform.machine', return_value='i686'):
+            ...     with context.local(arch='i386'):
+            ...         context.native
+            ...     with context.local(arch='amd64'):
+            ...         context.native
+            True
+            False
+        """
         if context.os in ('android', 'baremetal', 'cgc'):
             return False
 
@@ -707,7 +728,7 @@ class ContextType(object):
         with context.local(arch = platform.machine()):
             platform_arch = context.arch
 
-            if arch in ('i386', 'amd64') and platform_arch in ('i386', 'amd64'):
+            if arch == 'i386' and platform_arch == 'amd64':
                 return True
 
             return arch == platform_arch
