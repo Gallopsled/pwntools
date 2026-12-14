@@ -67,8 +67,7 @@ class BitField:
     """
     The bit index of the lowest bit, relative to the storage unit selected by
     :meth:`CStruct._calc_layout`.  For normal structs this is the aligned
-    declared-type container, so it can be greater than 7; for packed/APCS
-    structs it is relative to the containing byte.
+    declared-type container, so it can be greater than 7.
     """
     length: int
     """

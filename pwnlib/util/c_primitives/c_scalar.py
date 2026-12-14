@@ -28,11 +28,14 @@ class CInt(PwnValue):
           and ``long long`` to 4 bytes; i386 Windows (MSVC) uses 8.
         * Windows is LLP64: ``long`` is 4 bytes even on x64.
         * Windows ``wchar_t`` is UTF-16 (2 bytes); Unix uses UCS-4 (4 bytes).
-        * AVR/MSP430 (16-bit ``int``/pointers) are not modelled.
 
-        References:
-            * https://github.com/llvm/llvm-project/blob/main/clang/lib/Basic/Targets/X86.cpp
-            * https://github.com/llvm/llvm-project/blob/main/clang/lib/Basic/Targets/ARM.cpp
+        Refs:
+            * i386 ``double``/``long long`` alignment 4:
+              https://github.com/llvm/llvm-project/blob/llvmorg-21.1.0/clang/lib/Basic/Targets/X86.h#L459
+            * ARM APCS ``double``/``long long`` alignment 4:
+              https://github.com/llvm/llvm-project/blob/llvmorg-21.1.0/clang/lib/Basic/Targets/ARM.cpp#L72
+            * Windows data model (LLP64, ``wchar_t``):
+              https://learn.microsoft.com/en-us/cpp/cpp/data-type-ranges
 
     Arguments:
         view: Existing memory view, generate memory view with given bytes, or create
@@ -61,11 +64,8 @@ class CInt(PwnValue):
             self._bitfield = None
             return
 
-        # `start` is relative to the storage unit chosen by CStruct._calc_layout:
-        # the aligned declared-type unit for normal structs (so it may be >= 8),
-        # or the containing byte for packed/APCS structs.
-        # The bitfield is shared with every other integer in the same unit; only
-        # check that it fits in this view.
+        # These checks should never be triggered, they are checked in
+        # CStruct._calc_layout and then the instance is generated
         bitstart = bitfield.start
         bitlen = bitfield.length
         if bitstart < 0 or bitstart >= self._pv_len * 8:
@@ -506,11 +506,14 @@ UNALIGNED_TYPES: dict[int, type[CInt]] = {
     size: _mk_unaligned_int(size) for size in range(1, 10)
 }
 """
-Overflowed packed bitfields always align up to 1, and their offsets always start from
-which the byte they are in. The largest one is ``8 + 1`` bytes for unaligned
-``int64_t``, and the smallest one is ``1`` for compacted bitfield whose original
-type is larger than ``int8_t``, but the remaining room is smaller than the original
-type.
+SysV bitfields may cross the declared type, or use fewer bytes than ``sizeof(type)``
+when the type overhangs the enclosing struct in a packed struct. In those cases the
+remaining space may be insufficient to hold the type specified by user, or the type
+specified by user can not cover required bitfield, thus these unaligned
+:py:class:`CInt` provide a work arround to cover any required bitfield.
+
+The largest is ``8 + 1`` bytes for an unaligned ``int64_t``; the smallest is ``1``
+for a packed bitfield.
 
 Examples:
     >>> overflowed = mk_anonymous_cstruct([
