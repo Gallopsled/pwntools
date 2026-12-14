@@ -103,7 +103,7 @@ class CUnion(CompositeType):
     :py:class:`CUnion`. This variable is injected when running
     :py:meth:`CUnion._calc_layout` first time.
     """
-    _pv_components: OrderedDict[str, PwnValue]
+    _pv_components: dict[str, PwnValue]  # dict is ordered by insertion from py3.7
 
     def __init__(
         self,
@@ -114,7 +114,7 @@ class CUnion(CompositeType):
             raise NotImplementedError('CUnion subclass must define _fields_')
         super().__init__(view, ctx)
 
-        self._pv_components = OrderedDict()
+        self._pv_components = {}
         for field in self._fields_:
             name = field[0]
             field_type = field[1]

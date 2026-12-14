@@ -221,12 +221,7 @@ class CArray(CompositeType, Generic[CArrayItemT]):
 
     def __getitem__(self, key: Any) -> bytes | CArrayItemT:
         if isinstance(key, int):
-            idx = key
-            if idx < 0:
-                idx += self._int_count
-            if idx >= self._int_count or idx < 0:
-                raise IndexError(f'Illegal index on elements')
-            return self._pv_components[idx]._get_self()
+            return self._pv_components[key]._get_self()
         return super().__getitem__(key)
 
     @overload
@@ -237,12 +232,7 @@ class CArray(CompositeType, Generic[CArrayItemT]):
 
     def __setitem__(self, key: Any, value: Any) -> None:
         if isinstance(key, int):
-            idx = key
-            if idx < 0:
-                idx += self._int_count
-            if idx >= self._int_count or idx < 0:
-                raise IndexError(f'Illegal index on elements')
-            typ = self._pv_components[idx]._copy_from(value)
+            typ = self._pv_components[key]._copy_from(value)
             if typ is not None:
                 expected = self._type_
                 raise ValueError(f"Can't set {_type(expected)} with {_type(typ)}")
@@ -256,7 +246,7 @@ class CArray(CompositeType, Generic[CArrayItemT]):
         return (e._get_self() for e in reversed(self._pv_components))
 
     def __contains__(self, item: Any) -> bool:
-        return any(item == e for e in self._pv_components)
+        return item in self._pv_components
 
     def _print_to_stream(self, s: TextIOBase, v: bool, indent: int) -> None:
         step, separator, opening_separator = PwnValue._print_setup[v]

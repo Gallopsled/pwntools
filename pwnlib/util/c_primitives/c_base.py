@@ -114,14 +114,14 @@ class PwnValue:
         self._pv_buf = None
         if isinstance(view, (str, bytes, bytearray)):
             self._pv_view = memoryview(_need_bytes(view))
-        elif isinstance(view, memoryview):
+        else:  # isinstance(view, memoryview)
             self._pv_view = view.cast('B')
         if len(self._pv_view) < self._pv_len:
             raise ValueError(f'view is smaller than the {_type(self)} ({self._pv_len})')
         if '_pv_variable' not in type(self).__dict__ or not type(self)._pv_variable:
             # _pv_variable is non-inheritable; see PwnValue._pv_variable.
             self._pv_view = self._pv_view[: self._pv_len]
-        elif '_pv_variable' in type(self).__dict__ and type(self)._pv_variable:
+        else:  # type(self)._pv_variable
             self._pv_len = len(self._pv_view)
 
     def _get_self(self) -> Any:
@@ -307,100 +307,22 @@ class PwnValue:
             return False
         return self._pv_view == value._pv_view
 
-    def _normalize_slice(self, s: slice) -> slice:
-        """
-        Normalize ``start`` and ``stop`` in the slice and reject ``step`` if not
-        ``None`` so that the slice can be passed to access the underlying memory view.
-
-        Arguments:
-            s: A ``slice`` from user's code.
-
-        Returns:
-            A ``slice`` within the range of ``[0, self._len)``.
-
-        Raises:
-            ValueError: ``step`` is not ``None`` in user's slice.
-            IndexError: Index in slice is illegal against underlying memory view.
-        """
-        if s.step is not None:
-            raise ValueError(f'Slice step is not supported')
-        start = s.start
-        stop = s.stop
-        if start is None:
-            start = 0
-        elif start < 0:
-            start += self._pv_len
-        elif start > self._pv_len:
-            start = self._pv_len
-        if stop is None:
-            stop = self._pv_len
-        elif stop < 0:
-            stop += self._pv_len
-        elif stop > self._pv_len:
-            stop = self._pv_len
-        if start < 0 or stop < 0:
-            raise IndexError(f'Illegal index on memoryview')
-        if start >= stop:
-            raise IndexError(f'Illegal access range on memoryview')
-        return slice(start, stop, None)
-
-    def _get_slice(self, subscript: Any) -> bytes | None:
-        """
-        A helper method to allow user to get object's underlying memory with ``slice``.
-
-        Arguments:
-            subscript: The key within ``[]`` when user tries to access ``PwnValue``
-                       instance.
-
-        Returns:
-            A ``bytes`` object if user is accessing ``PwnValue`` with ``slice``, or else
-            the ``None``.
-
-        Raises:
-            IndexError: See :func:`pwnlib.util.c_primitives.PwnValue._normalize_slice`.
-            ValueError: See :func:`pwnlib.util.c_primitives.PwnValue._normalize_slice`.
-        """
-        if isinstance(subscript, slice):
-            return bytes(self._pv_view[self._normalize_slice(subscript)])
-        return None
-
-    def _set_slice(self, subscript: Any, value: Any) -> bool:
-        """
-        A helper method to allow user to set object's underlying memory with ``slice``
-        and a buffer.
-
-        Arguments:
-            subscript: The key within ``[]`` when user tries to access ``PwnValue``
-                       instance.
-
-        Returns:
-            Whether the underlying memory view is set with ``value`` successfully.
-
-        Raises:
-            IndexError: See :func:`pwnlib.util.c_primitives.PwnValue._normalize_slice`.
-            ValueError: See :func:`pwnlib.util.c_primitives.PwnValue._normalize_slice`.
-                        Setting memory view with ``value`` which is incompatible with
-                        ``bytes``, or ``value`` is larger than memory view.
-        """
-        if isinstance(subscript, slice):
-            s = self._normalize_slice(subscript)
-
-            if not isinstance(value, (bytes, bytearray, str)):
-                raise ValueError(f"Can't fill memory with {_type(value)}")
-            data = _need_bytes(value)
-            if len(data) > s.stop - s.start:
-                raise ValueError(f'Filling bytes larger than sliced memory')
-            self._pv_view[s] = data.ljust(s.stop - s.start, b'\x00')
-            return True
-        return False
-
     def __getitem__(self, key: slice) -> bytes:
-        b = self._get_slice(key)
-        if b is not None:
-            return b
+        if isinstance(key, slice):
+            start, stop, step = key.indices(self._pv_len)
+            if step != 1:
+                raise ValueError('slice step must be 1 to access bytes')
+            return bytes(self._pv_view[start:stop])
         raise ValueError(f"'{_type(key)}' is not supported to access '{_type(self)}'")
 
     def __setitem__(self, key: slice, value: BytesLike) -> None:
-        if self._set_slice(key, value):
+        if isinstance(key, slice):
+            start, stop, step = key.indices(self._pv_len)
+            if step != 1:
+                raise ValueError('slice step must be 1 to access bytes')
+            data = _need_bytes(value)
+            if len(data) > stop - start:
+                raise ValueError('Filling bytes larger than sliced memory')
+            self._pv_view[start:stop] = data.ljust(stop - start, b'\x00')
             return
         raise ValueError(f"'{_type(key)}' is not supported to access '{_type(self)}'")

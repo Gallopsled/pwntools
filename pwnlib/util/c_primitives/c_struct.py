@@ -289,7 +289,7 @@ class CStruct(CompositeType):
     :py:class:`CStruct` starting from its offset. This variable is injected when
     running :py:meth:`CStruct._calc_layout` first time.
     """
-    _pv_components: OrderedDict[str, PwnValue]
+    _pv_components: dict[str, PwnValue]  # dict is ordered by insertion from py3.7
     _pv_offsets: dict[str, int]
     _packed_: bool = False
     """
@@ -317,7 +317,7 @@ class CStruct(CompositeType):
 
         layout = type(self)._get_layout(self._pv_ctx)
         self._pv_offsets = layout.offsets
-        self._pv_components = OrderedDict()
+        self._pv_components = {}
         for field in self._fields_:
             name = field[0]
             if name not in self._pv_offsets:
