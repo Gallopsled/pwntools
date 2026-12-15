@@ -20,6 +20,8 @@ CEnumT = TypeVar('CEnumT', bound='CEnum')
 class CEnum(PwnValue):
     r"""
     Base type of a C enum. This can be used to beautify struct output.
+    Enum members should be defined inline inside the :class:`CEnum` subclass
+    body.
 
     Arguments:
         view: Pass an existing memory view so that variables will be placed on that
@@ -64,22 +66,31 @@ class CEnum(PwnValue):
     .. important::
         Child class must fill this field.
     """
-    _disp_type_: type[IntEnum] | type[IntFlag]
-    """
-    The internal ``IntEnum`` type for display. When accessing the ``CEnum``, a new
-    ``IntEnum`` will be initialized to resolve the value on the memory.
+    _enum_base_: type[IntEnum] | type[IntFlag] = IntEnum
+    _enum_type_: type[IntEnum] | type[IntFlag]
 
-    .. important::
-        Child class must fill this field.
-    """
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        members = {
+            name: value
+            for name, value in vars(cls).items()
+            if isinstance(value, int)
+            and not (name.startswith('_') and name.endswith('_'))
+        }
+        if not members:
+            return
+
+        cls._enum_type_ = cls._enum_base_(cls.__name__, members)
+        for name, member in cls._enum_type_.__members__.items():
+            setattr(cls, name, member)
 
     def __init__(
         self,
         view: BytesLike | memoryview | None = None,
         ctx: OSFingerprint | None = None,
     ) -> None:
-        if not hasattr(self, '_size_type_') or not hasattr(self, '_disp_type_'):
-            msg = 'CEnum subclass must define _size_type_ and _disp_type_'
+        if not hasattr(self, '_size_type_') or not hasattr(self, '_enum_type_'):
+            msg = 'CEnum subclass must define _size_type_ and enum members'
             raise NotImplementedError(msg)
         super().__init__(view, ctx)
 
@@ -122,19 +133,22 @@ class CEnum(PwnValue):
     def _print_to_stream(self, s: TextIOBase, v: bool, _indent: int) -> None:
         val = int(self)
         try:
-            member = self._disp_type_(val)
+            member = self._enum_type_(val)
         except ValueError:
             s.write(hex(val))
         else:
             if v:
-                s.write(f'{val:#x} {Enum.__repr__(member)}')
+                s.write(f'{val:#x} {member!r}')
             else:
-                s.write(f'{val:#x} <{Enum.__str__(member)}>')
+                formatter = Flag if isinstance(member, Flag) else Enum
+                s.write(f'{val:#x} <{formatter.__str__(member)}>')
 
 
 class CFlag(CEnum):
     """
     Base type of a C flag. This can be used to beautify struct output.
+    Flag members should be defined inline inside the :class:`CFlag` subclass
+    body.
 
     Examples:
         >>> from pwnlib.util.c_primitives import *
@@ -163,30 +177,4 @@ class CFlag(CEnum):
         '02'
     """
 
-    _size_type_: type[CInt]
-    """
-    Defines how many bytes this flag takes.
-
-    .. important::
-        Child class must fill this field.
-    """
-    _disp_type_: type[IntFlag]
-    """
-    The internal ``IntFlag`` type for display. When accessing the ``CFlag``, a new
-    ``IntFlag`` will be initialized to resolve the value on the memory.
-
-    .. important::
-        Child class must fill this field.
-    """
-
-    def _print_to_stream(self, s: TextIOBase, v: bool, _indent: int) -> None:
-        val = int(self)
-        try:
-            member = self._disp_type_(val)
-        except ValueError:
-            s.write(hex(val))
-        else:
-            if v:
-                s.write(f'{val:#x} {Flag.__repr__(self._disp_type_(val))}')
-            else:
-                s.write(f'{val:#x} <{Flag.__str__(self._disp_type_(val))}>')
+    _enum_base_ = IntFlag
