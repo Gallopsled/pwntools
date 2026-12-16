@@ -115,8 +115,7 @@ class CInt(PwnValue):
     @classmethod
     def _calc_layout(cls, _: OSFingerprint) -> Layout:
         # 32-bit int is assumed; AVR/MSP430 are not modelled.
-        align = 4 if '_align_' not in cls.__dict__ else cls._align_
-        return Layout(4, align)
+        return Layout(4, 4)
 
     def _print_to_stream(self, s: TextIOBase, _v: bool, _indent: int) -> None:
         s.write(hex(self._get_self()))
@@ -139,8 +138,7 @@ class CChar(CInt):
 
     @classmethod
     def _calc_layout(cls, _: OSFingerprint) -> Layout:
-        align = 1 if '_align_' not in cls.__dict__ else cls._align_
-        return Layout(1, align)
+        return Layout(1, 1)
 
     def _print_to_stream(self, s: TextIOBase, v: bool, indent: int) -> None:
         if self._bitfield is not None:
@@ -184,8 +182,7 @@ class CBool(CInt):
 
     @classmethod
     def _calc_layout(cls, _: OSFingerprint) -> Layout:
-        align = 1 if '_align_' not in cls.__dict__ else cls._align_
-        return Layout(1, align)
+        return Layout(1, 1)
 
     def _print_to_stream(self, s: TextIOBase, _v: bool, _indent: int) -> None:
         word = self._get_self()
@@ -209,8 +206,7 @@ class CShort(CInt):
 
     @classmethod
     def _calc_layout(cls, _: OSFingerprint) -> Layout:
-        align = 2 if '_align_' not in cls.__dict__ else cls._align_
-        return Layout(2, align)
+        return Layout(2, 2)
 
 
 class CLong(CInt):
@@ -223,12 +219,7 @@ class CLong(CInt):
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
         # Windows is LLP64; see CInt "Dirty hacks".
         size = 4 if ctx.os == 'windows' else ctx.bits // 8
-        if '_align_' in cls.__dict__:
-            align = cls._align_
-        elif ctx.os == 'windows':
-            align = 4
-        else:
-            align = ctx.bits // 8
+        align = 4 if ctx.os == 'windows' else ctx.bits // 8
         return Layout(size, align)
 
 
@@ -242,9 +233,7 @@ class CLongLong(CInt):
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
         # fmt: off
-        if '_align_' in cls.__dict__:
-            align = cls._align_
-        elif (ctx.arch == 'i386' and ctx.os != 'windows') or \
+        if (ctx.arch == 'i386' and ctx.os != 'windows') or \
             (ctx.arch in ('arm', 'thumb') and ctx.os == 'darwin'):
             # 4-byte case; see CInt "Dirty hacks".
             align = 4
@@ -265,8 +254,7 @@ class CVoidP(CInt):
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
         # Pointer width follows context.bits; AVR is not modelled.
-        align = ctx.bits // 8 if '_align_' not in cls.__dict__ else cls._align_
-        return Layout(ctx.bits // 8, align)
+        return Layout(ctx.bits // 8, ctx.bits // 8)
 
 
 class CWCharT(CInt):
@@ -278,11 +266,9 @@ class CWCharT(CInt):
 
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
-        align = 2 if ctx.os == 'windows' else 4
-        align = align if '_align_' not in cls.__dict__ else cls._align_
         if ctx.os == 'windows':
-            return Layout(2, align)  # Windows use UTF-16
-        return Layout(4, align)  # Linux use UCS-4
+            return Layout(2, 2)  # Windows use UTF-16
+        return Layout(4, 4)  # Linux use UCS-4
 
 
 class CFloat(PwnValue):
@@ -325,6 +311,7 @@ class CFloat(PwnValue):
         """
         if isinstance(value, int):
             value = float(value)
+            # fall through
         if isinstance(value, float):
             self._pv_view[: self._pv_len] = struct.pack(self._format, value)
             return None
@@ -332,11 +319,10 @@ class CFloat(PwnValue):
 
     @classmethod
     def _calc_layout(cls, _: OSFingerprint) -> Layout:
-        align = 4 if '_align_' not in cls.__dict__ else cls._align_
-        return Layout(4, align)
+        return Layout(4, 4)
 
     def _print_to_stream(self, s: TextIOBase, _v: bool, _indent: int) -> None:
-        s.write(str(struct.unpack(self._format, self._pv_view[: self._pv_len])[0]))
+        s.write(str(float(self)))
 
     def __float__(self) -> float:
         return self._get_self()
@@ -360,9 +346,7 @@ class CDouble(CFloat):
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
         # fmt: off
-        if '_align_' in cls.__dict__:
-            align = cls._align_
-        elif (ctx.arch == 'i386' and ctx.os != 'windows') or \
+        if (ctx.arch == 'i386' and ctx.os != 'windows') or \
             (ctx.arch in ('arm', 'thumb') and ctx.os == 'darwin'):
             # 4-byte case; see CInt "Dirty hacks".
             align = 4

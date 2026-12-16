@@ -215,6 +215,11 @@ class PwnValue:
                 return cls._cache_[ctx]
 
         layout = cls._calc_layout(ctx)
+        if '_align_' in cls.__dict__:
+            align = cls._align_
+            if align <= 0 or (align & (align - 1)):
+                raise ValueError(f'Forced align must be a power of 2, not {align}')
+            layout.align = align
 
         if '_cache_' not in cls.__dict__:
             cls._cache_ = (ctx, layout)
