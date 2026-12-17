@@ -7,6 +7,7 @@ from pwnlib.context import context
 from pwnlib.util.c_primitives.c_array import CArray
 from pwnlib.util.c_primitives.c_base import PwnValue
 from pwnlib.util.c_primitives.c_composite import CompositeType
+from pwnlib.util.c_primitives.c_enum import CEnum
 from pwnlib.util.c_primitives.c_scalar import UNALIGNED_TYPES, CInt, ScalarType
 from pwnlib.util.c_primitives.helpers import (
     BitField,
@@ -334,7 +335,7 @@ class CStruct(CompositeType):
             if '_pv_variable' in field_type.__dict__ and field_type._pv_variable:
                 value = field_type(self._pv_view[off:], self._pv_ctx)
             elif (bitfield := layout.bitfields.get(name)) is not None:
-                assert issubclass(field_type, CInt)
+                assert issubclass(field_type, (CInt, CEnum))
                 bfsz = (bitfield.start + bitfield.length + 7) // 8
                 if off + size > self._pv_len or bfsz > size:
                     # SysV bitfields may need fewer bytes than sizeof(type),
@@ -429,7 +430,7 @@ class CStruct(CompositeType):
             int_align = min(layout.align, max_align)
             unit_bits = layout.size * 8
             # fmt: off
-            if not issubclass(field_type, CInt):
+            if not issubclass(field_type, (CInt, CEnum)):
                 raise ValueError('Only integer type supports bitfield')
             if bitlen > unit_bits or bitlen < 0:
                 raise ValueError(f"Field '{field[0]}' takes bits "

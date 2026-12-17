@@ -5,6 +5,7 @@ from typing import Any, Generic, TypeVar, overload
 from pwnlib.util.c_primitives.c_base import PwnValue
 from pwnlib.util.c_primitives.c_scalar import CInt, ScalarType
 from pwnlib.util.c_primitives.helpers import (
+    BitField,
     BytesLike,
     Layout,
     OSFingerprint,
@@ -22,6 +23,12 @@ class CEnum(PwnValue):
     Base type of a C enum. This can be used to beautify struct output.
     Enum members should be defined inline inside the :class:`CEnum` subclass
     body.
+
+    Set :py:attr:`CEnum._size_type_` to a subclass of :class:`CInt` to indicate the
+    amount of bytes the enum actually takes. For normal enums, it should be ``int``,
+    but packed enums may have smaller storage unit, so ``byte`` may be used.
+    When defining enum in :class:`CStruct`, an optional bit length is allowed, see
+    examples below.
 
     Arguments:
         view: Pass an existing memory view so that variables will be placed on that
@@ -66,8 +73,9 @@ class CEnum(PwnValue):
     .. important::
         Child class must fill this field.
     """
-    _enum_base_: type[IntEnum] | type[IntFlag] = IntEnum
-    _enum_type_: type[IntEnum] | type[IntFlag]
+    _pv_integer: CInt
+    _enum_base_: EnumMeta = IntEnum
+    _enum_type_: type[Enum]
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
@@ -88,18 +96,20 @@ class CEnum(PwnValue):
         self,
         view: BytesLike | memoryview | None = None,
         ctx: OSFingerprint | None = None,
+        bitfield: BitField | None = None,
     ) -> None:
         if not hasattr(self, '_size_type_') or not hasattr(self, '_enum_type_'):
             msg = 'CEnum subclass must define _size_type_ and enum members'
             raise NotImplementedError(msg)
         super().__init__(view, ctx)
+        self._pv_integer = self._size_type_(view, ctx, bitfield)
 
     def _get_self(self) -> int:
         """
         Since CEnum and CFlag is basically an integer, user expects getting an
         integer when accessed.
         """
-        return self._unpack_view()
+        return self._pv_integer._get_self()
 
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
@@ -117,18 +127,13 @@ class CEnum(PwnValue):
         Returns:
             ``None`` if succeeded, or the type of ``value``.
         """
-        if isinstance(value, int):
-            self._pack_view(value)
-            return None
-        return super()._copy_from(value)
+        return self._pv_integer._copy_from(value)
 
     def __int__(self) -> int:
-        return self._unpack_view()
+        return int(self._pv_integer)
 
     def __eq__(self, value: object, /) -> bool:
-        if isinstance(value, int):
-            return int(self) == value
-        return super().__eq__(value)
+        return self._pv_integer == value
 
     def _print_to_stream(self, s: TextIOBase, v: bool, _indent: int) -> None:
         val = int(self)
@@ -149,6 +154,10 @@ class CFlag(CEnum):
     Base type of a C flag. This can be used to beautify struct output.
     Flag members should be defined inline inside the :class:`CFlag` subclass
     body.
+
+    Set :py:attr:`CFlag._size_type_` to a subclass of :class:`CInt` to indicate the
+    amount of bytes the flag actually takes. When defining enum in :class:`CStruct`,
+    an optional bit length is allowed, see examples below.
 
     Examples:
         >>> from pwnlib.util.c_primitives import *
