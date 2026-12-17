@@ -15,10 +15,9 @@ from pwnlib.util.packing import unpack
 
 
 class CInt(PwnValue):
-    """
+    r"""
     Represents ``int`` keyword in C. The scalar instance can hold a number, or
     access the number through the underlying buffer with bitfield convention.
-    All integers are treated as unsigned numbers.
 
     Dirty hacks:
         Scalar sizes follow the C data model, but some targets align 8-byte
@@ -52,6 +51,12 @@ class CInt(PwnValue):
     The bitfield this integer is placed in, or ``None`` if the whole integer is the
     value.
     """
+    _sign_: bool = False
+    """
+    Mark the scalar type is signed or unsigned. By default all types are unsigned.
+    Note that this flag only effects string output, ``int(self)`` is always unsigned.
+    """
+    _negative_mask: int
 
     def __init__(
         self,
@@ -62,6 +67,7 @@ class CInt(PwnValue):
         super().__init__(view, ctx)
         if bitfield is None:
             self._bitfield = None
+            self._negative_mask = 1 << ((self._pv_len * 8) - 1)
             return
 
         # These checks should never be triggered, they are checked in
@@ -77,6 +83,7 @@ class CInt(PwnValue):
         if bitstart + bitlen > self._pv_len * 8:
             raise ValueError(f'{bitstart+bitlen=} exceeds the integer range')
         self._bitfield = bitfield
+        self._negative_mask = 1 << (bitfield.length - 1)
 
     def _get_self(self) -> int:
         """
@@ -117,15 +124,24 @@ class CInt(PwnValue):
         # 32-bit int is assumed; AVR/MSP430 are not modelled.
         return Layout(4, 4)
 
+    def _get_self_maybe_signed(self) -> int:
+        val = self._get_self()
+        if self._sign_ and val & self._negative_mask:
+            if self._bitfield is None:
+                val -= 1 << (self._pv_len * 8)
+            else:
+                val -= 1 << (self._bitfield.length)
+        return val
+
     def _print_to_stream(self, s: TextIOBase, _v: bool, _indent: int) -> None:
-        s.write(hex(self._get_self()))
+        s.write(hex(self._get_self_maybe_signed()))
 
     def __int__(self) -> int:
         return self._get_self()
 
     def __eq__(self, value: object, /) -> bool:
         if isinstance(value, int):
-            return int(self) == value
+            return self._get_self_maybe_signed() == value or self._get_self() == value
         return super().__eq__(value)
 
 
@@ -133,7 +149,6 @@ class CChar(CInt):
     """
     Represents ``char`` keyword in C. The scalar instance can hold a number, or
     access the number through the underlying buffer with bitfield convention.
-    All integers are treated as unsigned numbers.
     """
 
     @classmethod
@@ -147,7 +162,7 @@ class CChar(CInt):
             return
 
         if v:
-            s.write(hex(self._unpack_view()))
+            s.write(hex(self._get_self_maybe_signed()))
             s.write(' ')
         s.write(repr(bytes(self._pv_view[: self._pv_len]))[1:])  # strips 'b'
 
@@ -161,7 +176,6 @@ class CBool(CInt):
     """
     Represents ``bool`` keyword in C. The scalar instance can hold a number, or
     access the number through the underlying buffer with bitfield convention.
-    All integers are treated as unsigned numbers.
     """
 
     def _copy_from(self, value: Any) -> type[Any] | None:
@@ -185,7 +199,7 @@ class CBool(CInt):
         return Layout(1, 1)
 
     def _print_to_stream(self, s: TextIOBase, _v: bool, _indent: int) -> None:
-        word = self._get_self()
+        word = self._get_self_maybe_signed()
         s.write(f'{word:#x} ({bool(word)})')
 
     def __bool__(self) -> bool:
@@ -201,7 +215,7 @@ class CShort(CInt):
     """
     Represents ``short`` keyword in C. The scalar instance can hold a number, or
     access the number through the underlying buffer with bitfield convention.
-    All integers are treated as unsigned numbers.
+    For signed ``short``, please use :attr:`ScalarType.short`.
     """
 
     @classmethod
@@ -213,6 +227,7 @@ class CLong(CInt):
     """
     Represents ``long`` keyword in C. The scalar instance can hold a number, or
     access the number through the underlying buffer with bitfield convention.
+    For signed ``long``, please use :attr:`ScalarType.long`.
     """
 
     @classmethod
@@ -227,7 +242,7 @@ class CLongLong(CInt):
     """
     Represents ``long long`` keyword in C. The scalar instance can hold a number, or
     access the number through the underlying buffer with bitfield convention.
-    All integers are treated as unsigned numbers.
+    For signed ``long long``, please use :attr:`ScalarType.longlong`.
     """
 
     @classmethod
@@ -261,7 +276,8 @@ class CWCharT(CInt):
     """
     Represents ``wchar_t`` keyword in C. The scalar instance can hold a number, or
     access the number through the underlying buffer with bitfield convention.
-    All integers are treated as unsigned numbers.
+
+    Define ``wchar_t`` unsigned here.
     """
 
     @classmethod
@@ -359,9 +375,10 @@ class CDouble(CFloat):
 ScalarT = TypeVar('ScalarT', bound=PwnValue)
 
 
-def mk_named_scalar(
+def mk_named_cscalar(
     name: str,
     parent: type[ScalarT],
+    sign: bool = False,
     print_func: Callable[[Any, TextIOBase, bool, int], None] | None = None,
     align: int = 0,
 ) -> type[ScalarT]:
@@ -371,6 +388,7 @@ def mk_named_scalar(
     Arguments:
         name: The name of the new scalar type.
         parent: Parent type of the new type.
+        sign: Is the type signed or unsigned.
         print_func: An optional function to tell how the type should be printed,
                     overriding the original ``_print_to_stream``.
         align: An optional specified alignment for the type.
@@ -389,7 +407,7 @@ def mk_named_scalar(
         >>> pid
         1337
     """
-    members: dict[str, Any] = {}
+    members: dict[str, Any] = {'_sign_': sign}
     if print_func:
         members['_print_to_stream'] = print_func
     if align:
@@ -408,55 +426,55 @@ class ScalarType:
     ``stddef.h``.
     """
 
-    bool = mk_named_scalar('bool', CBool)
+    bool = mk_named_cscalar('bool', CBool, False)
 
-    char = mk_named_scalar('char', CChar)
-    byte = mk_named_scalar('byte', CChar)
-    schar = mk_named_scalar('schar', CChar)
-    uchar = mk_named_scalar('uchar', CChar)
-    int8_t = mk_named_scalar('int8_t', CChar)
-    uint8_t = mk_named_scalar('uint8_t', CChar)
-    i8 = mk_named_scalar('i8', CChar)
-    u8 = mk_named_scalar('u8', CChar)
+    char = mk_named_cscalar('char', CChar, False)
+    byte = mk_named_cscalar('byte', CChar, False)
+    schar = mk_named_cscalar('schar', CChar, True)
+    uchar = mk_named_cscalar('uchar', CChar, False)
+    int8_t = mk_named_cscalar('int8_t', CChar, True)
+    uint8_t = mk_named_cscalar('uint8_t', CChar, False)
+    i8 = mk_named_cscalar('i8', CChar, True)
+    u8 = mk_named_cscalar('u8', CChar, False)
 
-    short = mk_named_scalar('short', CShort)
-    word = mk_named_scalar('word', CShort)
-    ushort = mk_named_scalar('ushort', CShort)
-    int16_t = mk_named_scalar('int16_t', CShort)
-    uint16_t = mk_named_scalar('uint16_t', CShort)
-    i16 = mk_named_scalar('i16', CShort)
-    u16 = mk_named_scalar('u16', CShort)
+    short = mk_named_cscalar('short', CShort, True)
+    word = mk_named_cscalar('word', CShort, False)
+    ushort = mk_named_cscalar('ushort', CShort, False)
+    int16_t = mk_named_cscalar('int16_t', CShort, True)
+    uint16_t = mk_named_cscalar('uint16_t', CShort, False)
+    i16 = mk_named_cscalar('i16', CShort, True)
+    u16 = mk_named_cscalar('u16', CShort, False)
 
-    int = mk_named_scalar('int', CInt)
-    dword = mk_named_scalar('dword', CInt)
-    unsigned = mk_named_scalar('unsigned', CInt)
-    uint = mk_named_scalar('uint', CInt)
-    int32_t = mk_named_scalar('int32_t', CInt)
-    uint32_t = mk_named_scalar('uint32_t', CInt)
-    i32 = mk_named_scalar('i32', CInt)
-    u32 = mk_named_scalar('u32', CInt)
+    int = mk_named_cscalar('int', CInt, True)
+    dword = mk_named_cscalar('dword', CInt, False)
+    unsigned = mk_named_cscalar('unsigned', CInt, False)
+    uint = mk_named_cscalar('uint', CInt, False)
+    int32_t = mk_named_cscalar('int32_t', CInt, True)
+    uint32_t = mk_named_cscalar('uint32_t', CInt, False)
+    i32 = mk_named_cscalar('i32', CInt, True)
+    u32 = mk_named_cscalar('u32', CInt, False)
 
-    float = mk_named_scalar('float', CFloat)
+    float = mk_named_cscalar('float', CFloat)
 
-    long = mk_named_scalar('long', CLong)
-    ulong = mk_named_scalar('ulong', CLong)
+    long = mk_named_cscalar('long', CLong, True)
+    ulong = mk_named_cscalar('ulong', CLong, False)
 
-    void_p = mk_named_scalar('void_p', CVoidP)
-    size_t = mk_named_scalar('size_t', CVoidP)
-    ssize_t = mk_named_scalar('ssize_t', CVoidP)
-    ptrdiff_t = mk_named_scalar('ptrdiff_t', CVoidP)
+    void_p = mk_named_cscalar('void_p', CVoidP, False)
+    size_t = mk_named_cscalar('size_t', CVoidP, False)
+    ssize_t = mk_named_cscalar('ssize_t', CVoidP, True)
+    ptrdiff_t = mk_named_cscalar('ptrdiff_t', CVoidP, True)
 
-    longlong = mk_named_scalar('longlong', CLongLong)
-    qword = mk_named_scalar('qword', CLongLong)
-    ulonglong = mk_named_scalar('ulonglong', CLongLong)
-    int64_t = mk_named_scalar('int64_t', CLongLong)
-    uint64_t = mk_named_scalar('uint64_t', CLongLong)
-    i64 = mk_named_scalar('i64', CLongLong)
-    u64 = mk_named_scalar('u64', CLongLong)
+    longlong = mk_named_cscalar('longlong', CLongLong, True)
+    qword = mk_named_cscalar('qword', CLongLong, False)
+    ulonglong = mk_named_cscalar('ulonglong', CLongLong, False)
+    int64_t = mk_named_cscalar('int64_t', CLongLong, True)
+    uint64_t = mk_named_cscalar('uint64_t', CLongLong, False)
+    i64 = mk_named_cscalar('i64', CLongLong, True)
+    u64 = mk_named_cscalar('u64', CLongLong, False)
 
-    double = mk_named_scalar('double', CDouble)
+    double = mk_named_cscalar('double', CDouble)
 
-    wchar_t = mk_named_scalar('wchar_t', CWCharT)
+    wchar_t = mk_named_cscalar('wchar_t', CWCharT, False)
 
 
 def _mk_unaligned_int(size: int) -> type[CInt]:
