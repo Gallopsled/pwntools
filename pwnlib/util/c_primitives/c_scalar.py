@@ -82,6 +82,12 @@ class CInt(PwnValue):
             raise ValueError('Sorry, bitlen == 0 placement is unsupported')
         if bitstart + bitlen > self._pv_len * 8:
             raise ValueError(f'{bitstart+bitlen=} exceeds the integer range')
+        if self._pv_ctx.endian == 'big':
+            # Big endian targets allocates bitfield from MSB, but decodes word
+            # from LSB, so a conversion is needed. Since big endian are not common,
+            # we create a new bitfield here as work around.
+            be_start = self._pv_len * 8 - bitfield.start - bitfield.length
+            bitfield = BitField(be_start, bitfield.length)
         self._bitfield = bitfield
         self._negative_mask = 1 << (bitfield.length - 1)
 
