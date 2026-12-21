@@ -107,6 +107,8 @@ riscv = {
 
 riscv_list = list(riscv)
 
+# Register names per the LoongArch ELF psABI / calling convention:
+# https://github.com/loongson/la-abi-specs/blob/release/lapcs.adoc
 loongarch64 = {
     'r0' :  0, 'zero': 0,
     'r1' :  1, 'ra':  1,
