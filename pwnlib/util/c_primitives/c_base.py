@@ -113,7 +113,8 @@ class PwnValue:
 
         self._pv_buf = None
         if isinstance(view, (str, bytes, bytearray)):
-            self._pv_view = memoryview(_need_bytes(view))
+            self._pv_buf = bytearray(_need_bytes(view))
+            self._pv_view = memoryview(self._pv_buf)
         else:  # isinstance(view, memoryview)
             self._pv_view = view.cast('B')
         if len(self._pv_view) < self._pv_len:
