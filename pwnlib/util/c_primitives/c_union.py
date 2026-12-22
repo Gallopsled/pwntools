@@ -169,6 +169,7 @@ class CUnion(CompositeType):
     :py:meth:`CUnion._calc_layout` first time.
     """
     _pv_components: dict[str, PwnValue]  # dict is ordered by insertion from py3.7
+    _pv_initialized: bool
 
     def __init__(
         self,
@@ -177,6 +178,7 @@ class CUnion(CompositeType):
     ) -> None:
         if not hasattr(self, '_fields_'):
             raise NotImplementedError('CUnion subclass must define _fields_')
+        self.__dict__['_pv_initialized'] = False
         super().__init__(view, ctx)
 
         self._pv_components = {}
@@ -188,6 +190,7 @@ class CUnion(CompositeType):
             if '_pv_variable' in field_type.__dict__ and field_type._pv_variable:
                 size = self._pv_len
             self._pv_components[name] = field_type(self._pv_view[:size], self._pv_ctx)
+        self.__dict__['_pv_initialized'] = True
 
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
@@ -219,8 +222,10 @@ class CUnion(CompositeType):
         return self._pv_components[name]._get_self()
 
     def __setattr__(self, name: str, value: Any, /) -> None:
-        if '_pv_components' not in self.__dict__ or name not in self._pv_components:
+        if not self._pv_initialized or name in self.__dict__:
             return object.__setattr__(self, name, value)
+        if name not in self._pv_components:
+            raise AttributeError(f"'{_type(self)}' object has no attribute '{name}'")
         rhs = self._pv_components[name]
         typ = rhs._copy_from(value)
         if typ is not None:

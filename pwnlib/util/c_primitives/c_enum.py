@@ -134,7 +134,7 @@ class CEnum(PwnValue):
             msg = 'CEnum subclass must define _size_type_ and enum members'
             raise NotImplementedError(msg)
         super().__init__(view, ctx)
-        self._pv_integer = self._size_type_(view, ctx, bitfield)
+        self._pv_integer = self._size_type_(self._pv_view, ctx, bitfield)
 
     def _get_self(self) -> int:
         """
@@ -145,7 +145,8 @@ class CEnum(PwnValue):
 
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
-        return cls._size_type_._get_layout(ctx)
+        layout = cls._size_type_._get_layout(ctx)
+        return Layout(layout.size, layout.align)
 
     def _copy_from(self, value: Any) -> type[Any] | None:
         """

@@ -401,6 +401,7 @@ class CStruct(CompositeType):
     """
     _pv_components: dict[str, PwnValue]  # dict is ordered by insertion from py3.7
     _pv_offsets: dict[str, int]
+    _pv_initialized: bool
     _packed_: bool = False
     """
     Determine if a struct is a ``packed`` struct (force setting internal alignment
@@ -418,6 +419,7 @@ class CStruct(CompositeType):
     ) -> None:
         if not hasattr(self, '_fields_'):
             raise NotImplementedError('CStruct subclass must define _fields_')
+        self.__dict__['_pv_initialized'] = False
         # _align_ is non-inheritable; see PwnValue._align_.
         if self._packed_ and '_align_' in type(self).__dict__ and self._align_ != 1:
             raise AttributeError(
@@ -457,6 +459,7 @@ class CStruct(CompositeType):
             else:
                 value = field_type(view, self._pv_ctx)
             self._pv_components[name] = value
+        self.__dict__['_pv_initialized'] = True
 
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
@@ -726,8 +729,10 @@ class CStruct(CompositeType):
         return Layout(_align_up(size, align), align, offsets, bitfields)
 
     def __setattr__(self, name: str, value: Any, /) -> None:
-        if '_pv_components' not in self.__dict__ or name not in self._pv_components:
+        if not self._pv_initialized or name in self.__dict__:
             return object.__setattr__(self, name, value)
+        if name not in self._pv_components:
+            raise AttributeError(f"'{_type(self)}' object has no attribute '{name}'")
         rhs = self._pv_components[name]
         typ = rhs._copy_from(value)
         if typ is not None:

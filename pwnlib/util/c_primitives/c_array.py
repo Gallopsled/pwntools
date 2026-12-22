@@ -216,7 +216,7 @@ class CArray(CompositeType, Generic[CArrayItemT]):
         elem_layout = cls._type_._get_layout(ctx)
         align = cls._align_ if '_align_' in cls.__dict__ else elem_layout.align
         size = cls._count_ * _align_up(elem_layout.size, elem_layout.align)
-        return Layout(_align_up(size, align), align)
+        return Layout(size, align)
 
     @overload
     def __getitem__(self, key: slice) -> bytes: ...
