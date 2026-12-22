@@ -324,10 +324,10 @@ def mk_anonymous_carray(
     fields: dict[str, Any] = {'_type_': elem_type, '_count_': count}
     if align:
         fields['_align_'] = align
-    return type(f'AnonymousCArray[{_type(elem_type)}]', (CArray,), fields)
+    return type(f'{_type(elem_type)}[]', (CArray,), fields)
 
 
-def mk_anonymous_cchararray(count: int) -> type[CCharArray]:
+def mk_anonymous_cchararray(count: int, align: int = 0) -> type[CCharArray]:
     """
     Factory function to generate an anonymous ``CCharArray``.
 
@@ -337,4 +337,6 @@ def mk_anonymous_cchararray(count: int) -> type[CCharArray]:
         <68 65 6c 6c 6f  |hello|>
     """
     fields: dict[str, Any] = {'_type_': ScalarType.char, '_count_': count}
-    return type('AnonymousCCharArray', (CCharArray,), fields)
+    if align:
+        fields['_align_'] = align
+    return type('char[]', (CCharArray,), fields)
