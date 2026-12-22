@@ -27,6 +27,18 @@ some common types in daily hacking for agile structure construction, please read
 documentations. If you would like to use dedicated structures, e.g., ``_IO_FILE``,
 please refer to documentations of the structure.
 
+Developing guide for c_primitives implementations:
+    When you are writing CStruct or CUnion subclasses, don't forget to add type hints
+    to enable auto-completing capabilities for IDEs. Write the type when element is
+    accessed, not the type of the element. For CInt subclasses, please write ``int``,
+    for CArray instances, please write ``PwnArray[int]`` or something like that.
+    You may want to tune some options for subclasses, for example, ``_packed_``
+    for CStruct, ``_align_`` for force alignment. You can override
+    ``_print_to_stream`` to customize object output, or ``_get_self`` to return
+    different value when it is dereferenced by composite types. If you created a new
+    type, please confirm that ``_calc_layout`` is overridden, you may also want to
+    extend ``_copy_from`` to support more types to assign the object.
+
 Down below is a complex type example showing how to create a forged JS type and
 get its memory.
 
@@ -92,6 +104,8 @@ Examples:
     ...         ('size', ScalarType.uint32_t),
     ...     ]
     ...     _packed_ = True
+    ...     buf: int
+    ...     size: int
     ...
     >>> class JSbase(CUnion):
     ...     _fields_ = [
@@ -101,6 +115,11 @@ Examples:
     ...         ('description', ScalarType.void_p),
     ...         ('string', JSstring),
     ...     ]
+    ...     number: int
+    ...     double: float
+    ...     function: int
+    ...     description: int
+    ...     string: JSstring
     ...
     >>> class JSobject(CStruct):
     ...     _fields_ = [
@@ -111,6 +130,12 @@ Examples:
     ...         ('code_blob', ScalarType.void_p),
     ...         ('ext', mk_anonymous_cchararray(0, 16)),
     ...     ]
+    ...     int_type: int
+    ...     flags: int
+    ...     hash: int
+    ...     base: JSbase
+    ...     code_blob: int
+    ...     ext: PwnArray[int]
     ...
     >>> jsobj = JSobject()
     >>> jsobj.int_type = JStype.FUNC
@@ -178,6 +203,7 @@ Examples:
 from pwnlib.util.c_primitives.c_array import (
     CArray,
     CCharArray,
+    PwnArray,
     mk_anonymous_carray,
     mk_anonymous_cchararray,
 )
@@ -225,6 +251,7 @@ __all__ = [
     'CVoidP',
     'CWCharT',
     'Layout',
+    'PwnArray',
     'PwnType',
     'PwnValue',
     'ScalarType',

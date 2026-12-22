@@ -49,7 +49,7 @@ Coverage tests:
 
 from collections.abc import Iterator
 from io import TextIOBase
-from typing import Any, Generic, TypeVar, overload
+from typing import Any, Generic, Protocol, TypeVar, overload
 
 from pwnlib.util.c_primitives.c_base import PwnValue
 from pwnlib.util.c_primitives.c_composite import CompositeType
@@ -62,6 +62,34 @@ from pwnlib.util.c_primitives.helpers import (
     _type,
 )
 from pwnlib.util.packing import unpack
+
+T = TypeVar('T', covariant=True)
+
+
+class PwnArray(Protocol[T]):
+    """
+    Use me when writing type hints, instead of :class:`CArray`! :class:`CArray`
+    requires its element type to be a subclass of
+    :class:`~pwnlib.util.c_primitives.c_base.PwnValue`, but indexing returns
+    an ``int``, a ``float`` or a composite object, depending on the element type.
+
+    Don't forget to update this protocol class if you updated :class:`CArray`.
+    """
+    @overload
+    def __getitem__(self, key: int) -> T: ...
+    @overload
+    def __getitem__(self, key: slice) -> bytes: ...
+
+    @overload
+    def __setitem__(self, key: int, value: Any) -> None: ...
+    @overload
+    def __setitem__(self, key: slice, value: BytesLike) -> None: ...
+
+    def __iter__(self) -> Iterator[T]: ...
+    def __reversed__(self) -> Iterator[T]: ...
+    def __contains__(self, item: Any) -> bool: ...
+    def __len__(self) -> int: ...
+    def __bytes__(self) -> bytes: ...
 
 #: The element type of a C array.
 CArrayItemT = TypeVar('CArrayItemT', bound=PwnValue)
