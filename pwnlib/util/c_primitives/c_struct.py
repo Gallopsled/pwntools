@@ -373,6 +373,9 @@ class CStruct(CompositeType):
         # struct alignment to 4 even in a packed struct, but does not change
         # the alignment of later members.
         acps_zero = False
+        # AAPCS zero-width fields impose a minimum struct alignment even
+        # under pack(1), without changing the alignment of later members.
+        aapcs_zero = 1
 
         last_sized_bitfield = False
         last_field_size = 0
@@ -531,7 +534,7 @@ class CStruct(CompositeType):
                         acps_zero = True
                     elif is_arm or (is_aarch64 and not is_darwin):
                         # AAPCS, except Apple arm64; see CStruct "Layout dirty hacks".
-                        struct_align = max(struct_align, layout.align)
+                        aapcs_zero = max(aapcs_zero, layout.align)
                     continue
 
                 # Non-zero-width bitfield ABI rule
@@ -607,7 +610,9 @@ class CStruct(CompositeType):
             # alignment; member placement was already done above.
             align = 4
         else:
-            align = min(struct_align, max_align)
+            # Apply the packing cap first because AAPCS zero-width bitfields
+            # elevate the minimum struct alignment even when packed.
+            align = max(aapcs_zero, min(struct_align, max_align))
         size = _align_up((struct_bits + 7) // 8, align)
         return Layout(_align_up(size, align), align, offsets, bitfields)
 
@@ -718,7 +723,7 @@ class CStruct(CompositeType):
 
 
 def mk_anonymous_cstruct(
-    fields: list[tuple[str, PwnType] | tuple[str, PwnType, int, int]],
+    fields: list[tuple[str, BitFieldType] | tuple[str, BitFieldType, int, int]],
     packed: bool = False,
     align: int = 0,
 ) -> type[CStruct]:
