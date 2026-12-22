@@ -993,6 +993,12 @@ def dd(dst, src, count = 0, skip = 0, seek = 0, truncate = False):
         bytearray(b'Hello?')
         >>> buf
         bytearray(b'Hello?')
+        >>> dd(b'......', [65, 66, 67, 68], count = 2)
+        b'AB....'
+        >>> dd(b'......', bytearray(b'ABCD'), count = 2, seek = 1)
+        b'BC....'
+        >>> dd(b'......', (b'A', b'B', b'C'), count = 2)
+        b'AB....'
         >>> _ = open('/tmp/foo', 'w').write('A' * 10)
         >>> dd(open('/tmp/foo'), open('/dev/zero'), skip = 3, count = 4).read()
         'AAA\\x00\\x00\\x00\\x00AAA'
@@ -1074,7 +1080,7 @@ def dd(dst, src, count = 0, skip = 0, seek = 0, truncate = False):
         src = src[seek:]
         src_ = b''
         for i, b in enumerate(src, seek):
-            if count and i > count + seek:
+            if count and i >= count + seek:
                 break
             if isinstance(b, bytes):
                 src_ += b
@@ -1084,7 +1090,8 @@ def dd(dst, src, count = 0, skip = 0, seek = 0, truncate = False):
                 src_ += _p8lu(b)
             else:
                 raise TypeError("dd(): Unsupported `src` element type: %r" % type(b))
-        src = src_
+        # A multi-byte element must not push the copy past `count` bytes.
+        src = src_[:count] if count else src_
 
     else:
         raise TypeError("dd(): Unsupported `src` type: %r" % type(src))
