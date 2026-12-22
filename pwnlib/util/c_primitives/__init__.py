@@ -1,13 +1,18 @@
 r"""
 A generic module to construct C data types with pure Python. Downstream data types may
-combine :class:`CArray`, :class:`CStruct` and :class:`CUnion` with scalar types in
-:class:`ScalarType` in this module to implement basically all C types.
+combine :class:`~pwnlib.util.c_primitives.c_array.CArray`,
+:class:`~pwnlib.util.c_primitives.c_struct.CStruct` and
+:class:`~pwnlib.util.c_primitives.c_union.CUnion` with scalar types in
+:class:`~pwnlib.util.c_primitives.c_scalar.ScalarType` in this module to implement
+basically all C types.
 
-To demonstrate meaningful numbers, you can inherit :class:`CEnum` or :class:`CFlag`
-with given integer type. For example, you can visualize the ``_flags`` in ``_IO_FILE``
-from glibc with :class:`CFlag`.
+To demonstrate meaningful numbers, you can inherit
+:class:`~pwnlib.util.c_primitives.c_enum.CEnum` or
+:class:`~pwnlib.util.c_primitives.c_enum.CFlag` with given integer type. For example,
+you can visualize the ``_flags`` in ``_IO_FILE`` from glibc with
+:class:`~pwnlib.util.c_primitives.c_enum.CFlag`.
 
-This module provides some features that :mod:`ctypes` can not:
+This module provides some features that :mod:`~ctypes` can not:
 
 1. User may access composite variables with ``slice`` to fetch memory.
 2. User may set composite members with ``bytes`` object.
@@ -26,6 +31,7 @@ Down below is a complex type example showing how to create a forged JS type and
 get its memory.
 
 .. code-block:: c
+
     enum JStype {
         SMALLINT = 0,
         BIGINT = 1,

@@ -1,6 +1,7 @@
 r"""
-C struct implementation. Please refer to :class:`CStruct` for actual documentation.
-Some edge cases are covered by following doctests.
+C struct implementation. Please refer to
+:class:`~pwnlib.util.c_primitives.c_struct.CStruct` for actual documentation. Some edge
+cases are covered by following doctests.
 
 Coverage tests:
     Tests for different ABI behaviors in _calc_layout:
@@ -88,6 +89,10 @@ Coverage tests:
     Traceback (most recent call last):
     ...
     AttributeError: 'AnonymousCStruct' object has no attribute 'missing'
+    >>> obj.missing = 1
+    Traceback (most recent call last):
+    ...
+    AttributeError: 'AnonymousCStruct' object has no attribute 'missing'
     >>> obj.offsetof('')
     Traceback (most recent call last):
     ...
@@ -118,7 +123,7 @@ from pwnlib.util.c_primitives.helpers import (
     _type,
 )
 
-BitFieldType: TypeAlias = 'PwnType | tuple[PwnType, int]'
+BitFieldType: TypeAlias = PwnType | tuple[PwnType, int]
 
 
 class CStruct(CompositeType):
@@ -130,23 +135,25 @@ class CStruct(CompositeType):
 
     .. tip::
         Bitfields are supported in field definitions, though it's a bit different from
-        :mod:`ctypes`. Only integers are allowed to define bitfields, including
-        :class:`CInt`, :class:`CEnum`, :class:`CFlag` and their subclasses. The basic
+        :mod:`~ctypes`. Only integers are allowed to define bitfields, including
+        :class:`~pwnlib.util.c_primitives.c_scalar.CInt`,
+        :class:`~pwnlib.util.c_primitives.c_enum.CEnum`,
+        :class:`~pwnlib.util.c_primitives.c_enum.CFlag` and their subclasses. The basic
         form to specify how many bits a field takes is replace ``type`` with a tuple
         (``(type, bitlen)``). We support another form via the syntactic sugar we
         implemented: ``type @ bitlen``. See examples below.
 
     .. note::
         When constructing packed bitfield on sysv platform, since bits are aggressively
-        compressed, their container type may differ when creating instance, leading
-        to unexpected output. These bitfields crossing their declared type's storage
-        units will be initialized as an unaligned type
-        (:attr:`c_scalar.UNALIGNED_TYPES`), discarding some customized attributes,
-        e.g., ``_print_to_stream``.
+        compressed, their container type may differ when creating instance, leading to
+        unexpected output. These bitfields crossing their declared type's storage units
+        will be initialized as an unaligned type
+        (:data:`~pwnlib.util.c_primitives.c_scalar.UNALIGNED_TYPES`), discarding some
+        customized attributes, e.g., ``_print_to_stream``.
 
     Layout dirty hacks:
-        :py:meth:`CStruct._calc_layout` is ported from clang's
-        ``ItaniumRecordLayoutBuilder`` and ``MicrosoftRecordLayoutBuilder``,
+        :meth:`~pwnlib.util.c_primitives.c_struct.CStruct._calc_layout` is ported from
+        clang's ``ItaniumRecordLayoutBuilder`` and ``MicrosoftRecordLayoutBuilder``,
         some ABIs have several odd rules.
 
         System V / Itanium (the default for Linux and most Unix):
@@ -229,7 +236,7 @@ class CStruct(CompositeType):
             https://github.com/llvm/llvm-project/blob/llvmorg-21.1.0/clang/lib/Basic/Targets/AArch64.cpp#L1791
 
     Arguments:
-        view: See :attr:`_pv_view`.
+        view: See :attr:`~pwnlib.util.c_primitives.c_base.PwnValue._pv_view`.
         ctx: The context when initializing structure. Set to ``None`` to capture
              context when initializing.
 
@@ -303,8 +310,8 @@ class CStruct(CompositeType):
         >>> bytes(pack)
         b'#\x00\x00\x009\x05\x00\x00\xef\xbe\xad\xde\xddc\xff\xff'
 
-        :class:`CStruct` is capable of crossing architectures. Architecture is pinned
-        when constructing the instance.
+        :class:`~pwnlib.util.c_primitives.c_struct.CStruct` is capable of crossing
+        architectures. Architecture is pinned when constructing the instance.
 
         >>> class sock_filter(CStruct):
         ...     _fields_ = [
@@ -371,13 +378,16 @@ class CStruct(CompositeType):
     calculate offsets automatically, then fill out members with 2-element tuples,
     member name and the member type.
 
-    If the struct is packed, you would need to fill out all members with 4-element
-    tuples, member name, member type, offset for 64-bit targets and offset for 32-bit
-    targets.
+    If :class:`~pwnlib.util.c_primitives.c_struct.CStruct` can not generate correct
+    layout, you can also fill out all members with 4-element tuples, member name,
+    member type, offset for 64-bit targets and offset for 32-bit targets. This feature
+    can also be used to implement overlapped fields.
 
-    To support bitfield in C, the second element, member type, can be a tuple consisting
-    of a :class:`pwnlib.util.c_primitives.ScalarType` and an ``int`` to indicate how
-    many bits the member takes. For instance,  ``(ScalarType.int, 24)``.
+    To support bitfield in C, the second element, member type, can be a tuple
+    consisting of a :class:`~pwnlib.util.c_primitives.c_scalar.ScalarType` and an
+    ``int`` to indicate how many bits the member takes. For instance,
+    ``(ScalarType.int, 24)``. To express a bitfield, ``@`` may be used to simplify
+    code. The instance above is equivalent to ``ScalarType.int @ 24``.
 
     .. note::
         Bitfield size is inconsistent with compilers, e.g. ``int : 24``, which should
@@ -386,18 +396,19 @@ class CStruct(CompositeType):
         bitfield always fills the whole number container, instead of the bits that
         bitfields holds.
 
-    Please refer to :class:`pwnlib.util.c_primitives.CStruct` for examples.
+    Please refer to :class:`~pwnlib.util.c_primitives.c_struct.CStruct` for examples.
 
     .. important::
         Child class must fill this field.
     """
     _pv_variable: bool
     """
-    For :py:class:`CStruct`, **variable** means the trailing field is variable.
-    For variable struct, the actual length is determined by the size of ``view``.
-    If the internal field is variable, the field can access the view of
-    :py:class:`CStruct` starting from its offset. This variable is injected when
-    running :py:meth:`CStruct._calc_layout` first time.
+    For :class:`~pwnlib.util.c_primitives.c_struct.CStruct`, **variable** means the
+    trailing field is variable. For variable struct, the actual length is determined by
+    the size of ``view``. If the internal field is variable, the field can access the
+    view of :class:`~pwnlib.util.c_primitives.c_struct.CStruct` starting from its
+    offset. This variable is injected when running
+    :meth:`~pwnlib.util.c_primitives.c_struct.CStruct._calc_layout` first time.
     """
     _pv_components: dict[str, PwnValue]  # dict is ordered by insertion from py3.7
     _pv_offsets: dict[str, int]

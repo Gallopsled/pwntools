@@ -1,6 +1,8 @@
 r"""
-The base class of composite types in C. Please refer to :class:`CArray`,
-:class:`CStruct` and :class:`CUnion` for details.
+The base class of composite types in C. Please refer to
+:class:`~pwnlib.util.c_primitives.c_array.CArray`,
+:class:`~pwnlib.util.c_primitives.c_struct.CStruct` and
+:class:`~pwnlib.util.c_primitives.c_union.CUnion` for details.
 
 Coverage tests:
     >>> from pwnlib.util.c_primitives import *
@@ -27,6 +29,7 @@ from typing import TypeVar
 
 from pwnlib.util.c_primitives.c_base import PwnValue
 
+#: The concrete composite type returned when accessing a nested member.
 CompositeT = TypeVar('CompositeT', bound='CompositeType')
 
 

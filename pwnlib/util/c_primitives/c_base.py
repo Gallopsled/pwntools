@@ -1,6 +1,7 @@
 r"""
-The base class implementation. Please refer to :class:`PwnValue` for actual
-documentation. Some edge cases are covered by following doctests.
+The base class implementation. Please refer to
+:class:`~pwnlib.util.c_primitives.c_base.PwnValue` for actual documentation. Some edge
+cases are covered by following doctests.
 
 Coverage tests:
     Tests for __getitem__ and __setitem__:
@@ -108,10 +109,11 @@ from pwnlib.util.packing import _need_bytes, pack, unpack
 
 class PwnValueMeta(type):
     """
-    The meta class of :class:`PwnValue` to implement some syntactic sugar.
-    Use ``*`` to create anonymous array, just as what :mod:`ctypes` does.
-    Use ``@`` to create tuple for bitfield generation. See :class:`CArray`
-    and :class:`CStruct` for examples.
+    The meta class of :class:`~pwnlib.util.c_primitives.c_base.PwnValue` to implement
+    some syntactic sugar. Use ``*`` to create anonymous array, just as what
+    :mod:`~ctypes` does. Use ``@`` to create tuple for bitfield generation. See
+    :class:`~pwnlib.util.c_primitives.c_array.CArray` and
+    :class:`~pwnlib.util.c_primitives.c_struct.CStruct` for examples.
     """
 
     def __mul__(cls, count):
@@ -135,8 +137,9 @@ class PwnValueMeta(type):
 
 class PwnValue(metaclass=PwnValueMeta):
     """
-    The base type of composite C types. DO NOT inherit this class when implementing
-    a specific C type. Inherit specific classes like :class:`CStruct` instead.
+    The base type of composite C types. DO NOT inherit this class when implementing a
+    specific C type. Inherit specific classes like
+    :class:`~pwnlib.util.c_primitives.c_struct.CStruct` instead.
 
     All variables, including basic C types, are not stored with value directly. Instead,
     the component offset and size is stored, and the actual value is fetched via memory.
@@ -146,7 +149,7 @@ class PwnValue(metaclass=PwnValueMeta):
     variable value, helping pwners write exploits painlessly.
 
     Arguments:
-        view: See :attr:`_pv_view`.
+        view: See :attr:`~pwnlib.util.c_primitives.c_base.PwnValue._pv_view`.
         ctx: The context when initializing structure. Set to ``None`` to capture
              context when initializing.
 
@@ -160,7 +163,7 @@ class PwnValue(metaclass=PwnValueMeta):
     # context expands it to a dict. This is an optimization.
     _cache_: tuple[OSFingerprint, Layout] | dict[OSFingerprint, Layout]
     """
-    Layout cache for each target (``context.arch`` + ``context.os``). For
+    Layout cache for each target (``context.{arch,os,endian,bits}``). For
     single context, cache is stored as a tuple; when looking up second
     context, the cache expands to a ``dict``.
     """
@@ -187,27 +190,31 @@ class PwnValue(metaclass=PwnValueMeta):
     """
     _pv_buf: bytearray | None
     """
-    The underlying buffer for :attr:`_pv_view` if anything but a ``memoryview``
-    is passed when constructing :class:`PwnValue`.
+    The underlying buffer for
+    :attr:`~pwnlib.util.c_primitives.c_base.PwnValue._pv_view` if anything but a
+    ``memoryview`` is passed when constructing
+    :class:`~pwnlib.util.c_primitives.c_base.PwnValue`.
     """
     _pv_view: memoryview
     """
     The view to manipulate the ``view`` argument. For a user, ``view`` can be:
 
     1. ``None``:
-        A new buffer is allocated and assigned to :attr:`_pv_buf`. The size of the
+        A new buffer is allocated and assigned to
+        :attr:`~pwnlib.util.c_primitives.c_base.PwnValue._pv_buf`. The size of the
         buffer is determined by actual type. Then a ``memoryview`` is created on the
         buffer. Great to create a completely empty composite type.
     2. ``memoryview``:
         No buffer will be allocated, ``view`` will be directly assigned to
-        :attr:`_pv_view`. Basically this is used when constructing composite types
-        recursively.
+        :attr:`~pwnlib.util.c_primitives.c_base.PwnValue._pv_view`. Basically this is
+        used when constructing composite types recursively.
     3. ``bytes``, ``str`` or ``bytearray``:
-        A new buffer is allocated and ``view`` will be copied into the buffer.
-        The size of the buffer is determined by the actual type or the ``view``
-        provided by user depending on whether the actual type is variable.
-        Then buffer is assigned to :attr:`_pv_buf` and ``memoryview`` is created on
-        the buffer. Great to create a composite type instance with given bytes.
+        A new buffer is allocated and ``view`` will be copied into the buffer. The size
+        of the buffer is determined by the actual type or the ``view`` provided by user
+        depending on whether the actual type is variable. Then buffer is assigned to
+        :attr:`~pwnlib.util.c_primitives.c_base.PwnValue._pv_buf` and ``memoryview`` is
+        created on the buffer. Great to create a composite type instance with given
+        bytes.
     """
     _pv_len: int
     _pv_ctx: OSFingerprint
@@ -259,10 +266,10 @@ class PwnValue(metaclass=PwnValueMeta):
 
     def _get_self(self) -> Any:
         """
-        Return another object when accessing the member in some composite type.
-        For example, user defines a ``long`` type in an array named ``arr``,
-        then user expected to get the value of ``int(arr[0])`` instead of
-        a :py:class:`pwnlib.util.c_primitives.CInt` instance.
+        Return another object when accessing the member in some composite type. For
+        example, user defines a ``long`` type in an array named ``arr``, then user
+        expected to get the value of ``int(arr[0])`` instead of a
+        :class:`~pwnlib.util.c_primitives.c_scalar.CInt` instance.
 
         .. hint::
             Child class should implement this method to define what to return when
@@ -272,7 +279,7 @@ class PwnValue(metaclass=PwnValueMeta):
 
     def _unpack_view(self, size: int | None = None, start: int = 0) -> int:
         """
-        Use :py:func:`pwnlib.util.packing.unpack` to unpack the memory view.
+        Use :func:`~pwnlib.util.packing.unpack` to unpack the memory view.
 
         Arguments:
             size: How many bytes to unpack.
@@ -288,8 +295,8 @@ class PwnValue(metaclass=PwnValueMeta):
 
     def _pack_view(self, value: int, size: int | None = None, start: int = 0) -> None:
         """
-        Use :py:func:`pwnlib.util.packing.pack` to pack the memory view with
-        given number.
+        Use :func:`~pwnlib.util.packing.pack` to pack the memory view with given
+        number.
 
         Arguments:
             value: The number to pack into memory view.
@@ -307,8 +314,8 @@ class PwnValue(metaclass=PwnValueMeta):
         If buffer is smaller than ``self``, the rest part is filled with ``b'\\x00'``.
 
         .. important::
-            Child class may extend this method to allow more ``value`` types,
-            for example, ``int``. See :py:mod:`pwnlib.util.c_primitives.c_scalar`.
+            Child class may extend this method to allow more ``value`` types, for
+            example, ``int``. See :mod:`~pwnlib.util.c_primitives.c_scalar`.
 
         Arguments:
             value: The object to set up current object buffer.
@@ -403,7 +410,8 @@ class PwnValue(metaclass=PwnValueMeta):
     }
     """
     A convenient dict to help user get ``step``, ``separator`` and
-    ``opening_separator`` when running :py:meth:`_print_to_stream`.
+    ``opening_separator`` when running
+    :meth:`~pwnlib.util.c_primitives.c_base.PwnValue._print_to_stream`.
     """
 
     @staticmethod
@@ -453,8 +461,9 @@ class PwnValue(metaclass=PwnValueMeta):
 
     def __flat__(self) -> bytes:
         """
-        When calling :func:`pwnlib.util.packing.flat` on :class:`PwnValue` instances,
-        they are expanded to bytes.
+        When calling :func:`~pwnlib.util.packing.flat` on
+        :class:`~pwnlib.util.c_primitives.c_base.PwnValue` instances, they are expanded
+        to bytes.
 
         Examples:
             >>> from pwnlib.util.c_primitives import *
@@ -468,9 +477,10 @@ class PwnValue(metaclass=PwnValueMeta):
 
     def __eq__(self, value: object, /) -> bool:
         """
-        When comparing :class:`PwnValue` against some object, if the object is
-        bytes-like, underlying memory bytes is compared. If the object is the same
-        type, comparing underlying memory is also the fastest method.
+        When comparing :class:`~pwnlib.util.c_primitives.c_base.PwnValue` against some
+        object, if the object is bytes-like, underlying memory bytes is compared. If
+        the object is the same type, comparing underlying memory is also the fastest
+        method.
 
         Examples:
             >>> from pwnlib.util.c_primitives.c_scalar import ScalarType
@@ -494,12 +504,13 @@ class PwnValue(metaclass=PwnValueMeta):
 
     def __getitem__(self, key: slice) -> bytes:
         """
-        All :class:`PwnValue` instances can be accessed by slice, the slice object
-        will be passed to the underlying ``memoryview`` and return ``bytes`` back.
+        All :class:`~pwnlib.util.c_primitives.c_base.PwnValue` instances can be
+        accessed by slice, the slice object will be passed to the underlying
+        ``memoryview`` and return ``bytes`` back.
 
         Raises:
             ValueError: The slice step is not 1.
-            KeyError: ``key`` is not supported.
+            TypeError: ``key`` is not supported.
 
         Examples:
             >>> from pwnlib.util.c_primitives.c_scalar import ScalarType
@@ -518,10 +529,11 @@ class PwnValue(metaclass=PwnValueMeta):
 
     def __setitem__(self, key: slice, value: BytesLike) -> None:
         """
-        All :class:`PwnValue` instances can be accessed by slice, user can set the
-        underlying memory with given slice and bytes. ``value`` should never be larger
-        than the underlying memory view. If ``value`` is smaller than the memory view,
-        the rest part is filled with ``b'\\x00'``.
+        All :class:`~pwnlib.util.c_primitives.c_base.PwnValue` instances can be
+        accessed by slice, user can set the underlying memory with given slice and
+        bytes. ``value`` should never be larger than the underlying memory view. If
+        ``value`` is smaller than the memory view, the rest part is filled with
+        ``b'\\x00'``.
 
         Raises:
             ValueError: The slice step is not 1, or user-provided bytes is larger

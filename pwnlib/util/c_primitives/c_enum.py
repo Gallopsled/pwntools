@@ -1,7 +1,8 @@
 """
 Specialized enum and flag implementation for constructing types. Please refer to
-:class:`CEnum` and :class:`CFlag` for details. Some edge cases are covered by
-following doctests.
+:class:`~pwnlib.util.c_primitives.c_enum.CEnum` and
+:class:`~pwnlib.util.c_primitives.c_enum.CFlag` for details. Some edge cases are
+covered by following doctests.
 
 Coverage tests:
     Tests for CEnum.__init__:
@@ -37,19 +38,20 @@ CEnumT = TypeVar('CEnumT', bound='CEnum')
 
 class CEnum(PwnValue):
     r"""
-    Base type of a C enum. This can be used to beautify struct output.
-    If the integer unpacked from memory view does match an enum, the enum will
-    be printed, or else only the hex number is printed. Enum members should be
-    defined inline inside the :class:`CEnum` subclass body.
+    Base type of a C enum. This can be used to beautify struct output. If the integer
+    unpacked from memory view does match an enum, the enum will be printed, or else
+    only the hex number is printed. Enum members should be defined inline inside the
+    :class:`~pwnlib.util.c_primitives.c_enum.CEnum` subclass body.
 
-    Set :py:attr:`CEnum._size_type_` to a subclass of :class:`CInt` to indicate the
-    amount of bytes the enum actually takes. For normal enums, it should be ``int``,
-    but packed enums may have smaller storage unit, so ``byte`` may be used.
-    When defining enum in :class:`CStruct`, an optional bit length is allowed, see
-    examples below.
+    Set :attr:`~pwnlib.util.c_primitives.c_enum.CEnum._size_type_` to a subclass of
+    :class:`~pwnlib.util.c_primitives.c_scalar.CInt` to indicate the amount of bytes
+    the enum actually takes. For normal enums, it should be ``int``, but packed enums
+    may have smaller storage unit, so ``byte`` may be used. When defining enum in
+    :class:`~pwnlib.util.c_primitives.c_struct.CStruct`, an optional bit length is
+    allowed, see examples below.
 
     Arguments:
-        view: See :attr:`_pv_view`.
+        view: See :attr:`~pwnlib.util.c_primitives.c_base.PwnValue._pv_view`.
         ctx: The context when initializing structure. Set to ``None`` to capture
              context when initializing.
 
@@ -151,8 +153,9 @@ class CEnum(PwnValue):
     def _copy_from(self, value: Any) -> type[Any] | None:
         """
         Sets a variable with a buffer, an int, or an object of the same type.
-        Because :py:class:`CEnum` or :py:class:`CFlag` is just a container to
-        hold an integer, ``int`` is acceptable.
+        Because :class:`~pwnlib.util.c_primitives.c_enum.CEnum` or
+        :class:`~pwnlib.util.c_primitives.c_enum.CFlag` is just a container to hold an
+        integer, ``int`` is acceptable.
 
         Arguments:
             value: The object to set up current object buffer.
@@ -187,11 +190,14 @@ class CFlag(CEnum):
     Base type of a C flag. This can be used to beautify struct output.
     If the integer unpacked from memory view does match some flags, the flags will
     be printed, or else only the hex number is printed. Flag members should
-    be defined inline inside the :class:`CFlag` subclass body.
+    be defined inline inside the :class:`~pwnlib.util.c_primitives.c_enum.CFlag`
+    subclass body.
 
-    Set :py:attr:`CFlag._size_type_` to a subclass of :class:`CInt` to indicate the
-    amount of bytes the flag actually takes. When defining enum in :class:`CStruct`,
-    an optional bit length is allowed, see examples below.
+    Set :attr:`~pwnlib.util.c_primitives.c_enum.CEnum._size_type_` to a subclass of
+    :class:`~pwnlib.util.c_primitives.c_scalar.CInt` to indicate the amount of bytes
+    the flag actually takes. When defining enum in
+    :class:`~pwnlib.util.c_primitives.c_struct.CStruct`, an optional bit length is
+    allowed, see examples below.
 
     Examples:
         >>> from pwnlib.util.c_primitives import *

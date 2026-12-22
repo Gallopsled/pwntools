@@ -1,6 +1,7 @@
 r"""
-C array implementation. Please refer to :class:`CArray` for actual documentation.
-Some edge cases are covered by following doctests.
+C array implementation. Please refer to
+:class:`~pwnlib.util.c_primitives.c_array.CArray` for actual documentation. Some edge
+cases are covered by following doctests.
 
 Coverage tests:
     >>> from pwnlib.util.c_primitives import *
@@ -19,7 +20,7 @@ Coverage tests:
 
     >>> Wide = mk_anonymous_carray(ScalarType.short, 2, align=8)
     >>> len(Wide())
-    8
+    4
     >>> mk_anonymous_cstruct([('tag', ScalarType.char), ('pairs', Wide)])().offsetof('pairs')
     8
 
@@ -62,7 +63,8 @@ from pwnlib.util.c_primitives.helpers import (
 )
 from pwnlib.util.packing import unpack
 
-CArrayItemT = TypeVar('CArrayItemT', bound='PwnValue')
+#: The element type of a C array.
+CArrayItemT = TypeVar('CArrayItemT', bound=PwnValue)
 
 
 class CArray(CompositeType, Generic[CArrayItemT]):
@@ -73,21 +75,23 @@ class CArray(CompositeType, Generic[CArrayItemT]):
     or write ``arr[4:8]`` to get bytes representation of second element.
 
     .. important::
-        The conventions of accessing :class:`PwnValue` are, the length of an instance
-        is always how many bytes it takes and when accessing an instance with
-        ``slice``, the ``slice`` is always considered as byte subscript, instead of
-        member subscript. Take ``int arr[3];`` as an example, ``arr[1:3]`` gives you
-        ``bytes`` content from byte 1 to byte 3, not ``[arr[1], arr[2]]``.
+        The conventions of accessing :class:`~pwnlib.util.c_primitives.c_base.PwnValue`
+        are, the length of an instance is always how many bytes it takes and when
+        accessing an instance with ``slice``, the ``slice`` is always considered as
+        byte subscript, instead of member subscript. Take ``int arr[3];`` as an
+        example, ``arr[1:3]`` gives you ``bytes`` content from byte 1 to byte 3, not
+        ``[arr[1], arr[2]]``.
 
     Arguments:
-        view: See :attr:`_pv_view`.
+        view: See :attr:`~pwnlib.util.c_primitives.c_base.PwnValue._pv_view`.
         ctx: The context when initializing structure. Set to ``None`` to capture
              context when initializing.
 
     .. tip::
         If you don't want to create a named array type, you can invoke
-        :func:`mk_anonymous_carray` or :func:`mk_anonymous_cchararray` to create
-        anonymous types. Or use our syntactic sugar, do as what :mod:`ctypes` does,
+        :func:`~pwnlib.util.c_primitives.c_array.mk_anonymous_carray` or
+        :func:`~pwnlib.util.c_primitives.c_array.mk_anonymous_cchararray` to create
+        anonymous types. Or use our syntactic sugar, do as what :mod:`~ctypes` does,
         simply write ``type * count``.
 
     Examples:
@@ -118,7 +122,7 @@ class CArray(CompositeType, Generic[CArrayItemT]):
         >>> len(arr)
         16
 
-        :class:`CArray` is iterable:
+        :class:`~pwnlib.util.c_primitives.c_array.CArray` is iterable:
 
         >>> list(arr)
         [322376503, 3735928559, 16384, 0]
@@ -146,10 +150,11 @@ class CArray(CompositeType, Generic[CArrayItemT]):
     """
     _count_: int
     """
-    The count of elements in array. This value can be ``0`` if and only if the array is
-    constructed with a ``memoryview``, and the length of that memoryview is not 0.
-    An internal count will be calculated in that case so user still have bound
-    restrictions when accessing elements.
+    The count of elements in array. This value can be ``0`` to indicate this array is
+    variable, but in this case ``view`` must be not be ``None`` because the actual
+    length is undetermined. If :attr:`~pwnlib.util.c_primitives.c_array.CArray._count_`
+    is ``0``, internal count will be calculated so user still have bound restrictions
+    when accessing elements.
 
     .. important::
         Child class must fill this field.
@@ -165,12 +170,13 @@ class CArray(CompositeType, Generic[CArrayItemT]):
     """
     _pv_variable: bool
     """
-    For :py:class:`CArray`, **variable** means the element count in array is
-    ``0``. E.g., ``int arr[0];``. For variable array, the actual length is
-    determined by the size of ``view``. If the internal type is variable,
-    then the element can access the view of :py:class:`CArray` starting from
-    its offset. This variable is injected when running
-    :py:meth:`CArray._calc_layout` first time.
+    For :class:`~pwnlib.util.c_primitives.c_array.CArray`, **variable** means the
+    element count in array is ``0``. E.g., ``int arr[0];``. For variable array, the
+    actual length is determined by the size of ``view``. If the internal type is
+    variable, then the element can access the view of
+    :class:`~pwnlib.util.c_primitives.c_array.CArray` starting from its offset. This
+    variable is injected when running
+    :meth:`~pwnlib.util.c_primitives.c_array.CArray._calc_layout` first time.
     """
     _pv_components: list[CArrayItemT]
 

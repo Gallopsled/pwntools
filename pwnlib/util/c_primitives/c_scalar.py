@@ -1,9 +1,10 @@
 r"""
-Basic C scalar types like ``int``, ``long``, etc. These :class:`PwnValue` subclasses
-are containers to hold runtime memory values with customizable behaviors. Users may
-inherit some type and rewrite the :meth:`CInt._print_to_stream` to render number
-object into string in a different style. Please scroll down to view detailed scalar
-type definitions. Some edge cases are covered by following doctests.
+Basic C scalar types like ``int``, ``long``, etc. These
+:class:`~pwnlib.util.c_primitives.c_base.PwnValue` subclasses are containers to hold
+runtime memory values with customizable behaviors. Users may inherit some type and
+rewrite the :meth:`~pwnlib.util.c_primitives.c_scalar.CInt._print_to_stream` to render
+number object into string in a different style. Please scroll down to view detailed
+scalar type definitions. Some edge cases are covered by following doctests.
 
 .. note::
     AVR and MSP430 are not modelled, you may get wrong results setting context with
@@ -98,7 +99,8 @@ class CInt(PwnValue):
     r"""
     Represents ``int`` keyword in C. The scalar instance can hold a number, or
     access the number through the underlying buffer with bitfield convention.
-    For signed ``int``, please use :attr:`ScalarType.int`.
+    For signed ``int``, please use
+    :attr:`~pwnlib.util.c_primitives.c_scalar.ScalarType.int`.
 
     Dirty hacks:
         Scalar sizes follow the C data model, but some targets align 8-byte
@@ -118,7 +120,7 @@ class CInt(PwnValue):
               https://learn.microsoft.com/en-us/cpp/cpp/data-type-ranges
 
     Arguments:
-        view: See :attr:`_pv_view`.
+        view: See :attr:`~pwnlib.util.c_primitives.c_base.PwnValue._pv_view`.
         ctx: The context when initializing the scalar. Set to ``None`` to capture
              context when initializing.
         bitfield: The bitfield description attached to the integer when constructing
@@ -214,8 +216,8 @@ class CInt(PwnValue):
     def _get_self(self) -> int:
         """
         For integer types, user expects to get an ``int`` when accessing the member.
-        Note that as :py:class:`CBool` may hold 1 byte instead of 1 bit, so ``int``
-        should be returned instead of ``bool``.
+        Note that as :class:`~pwnlib.util.c_primitives.c_scalar.CBool` may hold 1 byte
+        instead of 1 bit, so ``int`` should be returned instead of ``bool``.
         """
         word = self._unpack_view()
         bitfield = self._bitfield
@@ -226,8 +228,8 @@ class CInt(PwnValue):
     def _copy_from(self, value: Any) -> type[Any] | None:
         """
         Sets a variable with a buffer, an int, or an object of the same type.
-        :py:class:`CInt` obviously accepts integer to write into the underlying
-        buffer.
+        :class:`~pwnlib.util.c_primitives.c_scalar.CInt` obviously accepts integer to
+        write into the underlying buffer.
 
         Arguments:
             value: The object to set up current object buffer.
@@ -343,8 +345,8 @@ class CBool(CInt):
     def _copy_from(self, value: Any) -> type[Any] | None:
         """
         Sets a variable with a buffer, a bool, or an object of the same type.
-        :py:class:`CBool` can accept a boolean and write ``1`` or ``0`` to the
-        underlying buffer.
+        :class:`~pwnlib.util.c_primitives.c_scalar.CBool` can accept a boolean and
+        write ``1`` or ``0`` to the underlying buffer.
 
         Arguments:
             value: The object to set up current object buffer.
@@ -377,7 +379,8 @@ class CShort(CInt):
     """
     Represents ``short`` keyword in C. The scalar instance can hold a number, or
     access the number through the underlying buffer with bitfield convention.
-    For signed ``short``, please use :attr:`ScalarType.short`.
+    For signed ``short``, please use
+    :attr:`~pwnlib.util.c_primitives.c_scalar.ScalarType.short`.
     """
 
     @classmethod
@@ -389,7 +392,8 @@ class CLong(CInt):
     """
     Represents ``long`` keyword in C. The scalar instance can hold a number, or
     access the number through the underlying buffer with bitfield convention.
-    For signed ``long``, please use :attr:`ScalarType.long`.
+    For signed ``long``, please use
+    :attr:`~pwnlib.util.c_primitives.c_scalar.ScalarType.long`.
     """
 
     @classmethod
@@ -404,7 +408,8 @@ class CLongLong(CInt):
     """
     Represents ``long long`` keyword in C. The scalar instance can hold a number, or
     access the number through the underlying buffer with bitfield convention.
-    For signed ``long long``, please use :attr:`ScalarType.longlong`.
+    For signed ``long long``, please use
+    :attr:`~pwnlib.util.c_primitives.c_scalar.ScalarType.longlong`.
     """
 
     @classmethod
@@ -455,7 +460,8 @@ class CFloat(PwnValue):
 
     .. note::
         The ``float`` type in Python is 64-bit floating-point number, so setting
-        :class:`CFloat` with Python ``float`` is inaccurate.
+        :class:`~pwnlib.util.c_primitives.c_scalar.CFloat` with Python ``float`` is
+        inaccurate.
 
     Examples:
         >>> from pwnlib.util.c_primitives import mk_anonymous_carray
@@ -510,8 +516,9 @@ class CFloat(PwnValue):
     def _copy_from(self, value: Any) -> type[Any] | None:
         """
         Sets a variable with a buffer, a float, or an object of the same type.
-        :py:class:`CFloat` accepts a float and convert it to bytes with
-        :py:func:`struct.pack`, then write these bytes into the underlying buffer.
+        :class:`~pwnlib.util.c_primitives.c_scalar.CFloat` accepts a float and convert
+        it to bytes with :func:`~struct.pack`, then write these bytes into the
+        underlying buffer.
 
         Arguments:
             value: The object to set up current object buffer.
@@ -573,6 +580,7 @@ class CDouble(CFloat):
         return Layout(8, align)
 
 
+#: The parent scalar type used to create a named scalar.
 ScalarT = TypeVar('ScalarT', bound=PwnValue)
 
 
@@ -713,7 +721,8 @@ SysV bitfields may cross the declared type, or use fewer bytes than ``sizeof(typ
 when the type overhangs the enclosing struct in a packed struct. In those cases the
 remaining space may be insufficient to hold the type specified by user, or the type
 specified by user can not cover required bitfield, thus these unaligned
-:py:class:`CInt` provide a work arround to cover any required bitfield.
+:class:`~pwnlib.util.c_primitives.c_scalar.CInt` provide a work arround to cover any
+required bitfield.
 
 The largest is ``8 + 1`` bytes for an unaligned ``int64_t``; the smallest is ``1``
 for a packed bitfield.

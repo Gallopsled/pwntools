@@ -1,5 +1,6 @@
 r"""
-Necessary components constructing :class:`PwnValue` and its subclasses.
+Necessary components constructing :class:`~pwnlib.util.c_primitives.c_base.PwnValue`
+and its subclasses.
 """
 
 from __future__ import annotations
@@ -70,8 +71,8 @@ class BitField:
     start: int
     """
     The bit index of the lowest bit, relative to the storage unit selected by
-    :meth:`CStruct._calc_layout`.  For normal structs this is the aligned
-    declared-type container, so it can be greater than 7.
+    :meth:`~pwnlib.util.c_primitives.c_struct.CStruct._calc_layout`. For normal structs
+    this is the aligned declared-type container, so it can be greater than 7.
     """
     length: int
     """

@@ -1,6 +1,7 @@
 r"""
-C union implementation. Please refer to :class:`CUnion` for actual documentation.
-Some edge cases are covered by following doctests.
+C union implementation. Please refer to
+:class:`~pwnlib.util.c_primitives.c_union.CUnion` for actual documentation. Some edge
+cases are covered by following doctests.
 
 Coverage tests:
     Tests for _calc_layout:
@@ -40,6 +41,10 @@ Coverage tests:
     Traceback (most recent call last):
     ...
     AttributeError: 'AnonymousCUnion' object has no attribute 'b'
+    >>> v.b = 1
+    Traceback (most recent call last):
+    ...
+    AttributeError: 'AnonymousCUnion' object has no attribute 'b'
     >>> v.a = 1.0
     Traceback (most recent call last):
     ...
@@ -74,7 +79,7 @@ class CUnion(CompositeType):
     can emulate it with anonymous struct.
 
     Arguments:
-        view: See :attr:`_pv_view`.
+        view: See :attr:`~pwnlib.util.c_primitives.c_base.PwnValue._pv_view`.
         ctx: The context when initializing structure. Set to ``None`` to capture
              context when initializing.
 
@@ -132,7 +137,7 @@ class CUnion(CompositeType):
         >>> union[:4]
         b'\x01\x00\x00\x1a'
 
-        :class:`CUnion` is iterable like a ``dict``:
+        :class:`~pwnlib.util.c_primitives.c_union.CUnion` is iterable like a ``dict``:
 
         >>> union = mk_anonymous_cunion([
         ...     ('a', ScalarType.int),
@@ -154,19 +159,20 @@ class CUnion(CompositeType):
     element is member name, and the secone one is member type.
 
     .. note::
-        Bitfield is not supported for :py:class:`CUnion` yet, if you do have this
-        kind of niche demand, please file an issue.
+        Bitfield is not supported for :class:`~pwnlib.util.c_primitives.c_union.CUnion`
+        yet, if you do have this kind of niche demand, please file an issue.
 
     .. important::
         Child class must fill this field.
     """
     _pv_variable: bool
     """
-    For :py:class:`CUnion`, **variable** means every member in the union is variable.
-    For variable union, the actual length is determined by the size of ``view``.
-    If the internal field is variable, the field can access the ``view`` of
-    :py:class:`CUnion`. This variable is injected when running
-    :py:meth:`CUnion._calc_layout` first time.
+    For :class:`~pwnlib.util.c_primitives.c_union.CUnion`, **variable** means every
+    member in the union is variable. For variable union, the actual length is
+    determined by the size of ``view``. If the internal field is variable, the field
+    can access the ``view`` of :class:`~pwnlib.util.c_primitives.c_union.CUnion`. This
+    variable is injected when running
+    :meth:`~pwnlib.util.c_primitives.c_union.CUnion._calc_layout` first time.
     """
     _pv_components: dict[str, PwnValue]  # dict is ordered by insertion from py3.7
     _pv_initialized: bool
