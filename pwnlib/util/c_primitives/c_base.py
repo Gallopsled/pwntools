@@ -8,7 +8,34 @@ from pwnlib.util.c_primitives.helpers import BytesLike, Layout, OSFingerprint, _
 from pwnlib.util.packing import _need_bytes, pack, unpack
 
 
-class PwnValue:
+class PwnValueMeta(type):
+    """
+    The meta class of :class:`PwnValue` to implement some syntactic sugar.
+    Use ``*`` to create anonymous array, just as what :mod:`ctypes` does.
+    Use ``@`` to create tuple for bitfield generation. See :class:`CArray`
+    and :class:`CStruct` for examples.
+    """
+
+    def __mul__(cls, count):
+        from pwnlib.util.c_primitives.c_array import (
+            mk_anonymous_carray,
+            mk_anonymous_cchararray,
+        )
+        from pwnlib.util.c_primitives.c_scalar import CChar
+
+        if issubclass(cls, CChar):
+            return mk_anonymous_cchararray(count)
+        return mk_anonymous_carray(cls, count)
+
+    __rmul__ = __mul__
+
+    def __matmul__(cls, value: int) -> tuple[type, int]:
+        return (cls, value)
+
+    __rmatmul__ = __matmul__
+
+
+class PwnValue(metaclass=PwnValueMeta):
     """
     The base type of composite C types. DO NOT inherit this class when implementing
     a specific C type. Use specific class down below.
