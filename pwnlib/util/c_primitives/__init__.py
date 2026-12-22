@@ -94,9 +94,9 @@ Examples:
     ...
     >>> class JSflag(CFlag):
     ...     _size_type_ = ScalarType.u16
-    ...     HEAPVAR = 1
-    ...     OPTIMIZED = 2
     ...     NATIVE = 4
+    ...     OPTIMIZED = 2
+    ...     HEAPVAR = 1
     ...
     >>> class JSstring(CStruct):
     ...     _fields_ = [
@@ -144,7 +144,7 @@ Examples:
     >>> jsobj.hash = bytes.fromhex('3b18c8b4ef303702')
     >>> jsobj.code_blob = 0x7f2abda15200
     >>> print(jsobj)
-    {0x3 <JStype.FUNC>, 0x3 <JSflag.HEAPVAR|OPTIMIZED>, 0x23730efb4c8183b, {0x563f36ea8010, 4.6852000270113e-310, 0x563f36ea8010, 0x563f36ea8010, {0x563f36ea8010, 0x0}}, 0x7f2abda15200, <>}
+    {0x3 <JStype.FUNC>, 0x3 <JSflag.OPTIMIZED|HEAPVAR>, 0x23730efb4c8183b, {0x563f36ea8010, 4.6852000270113e-310, 0x563f36ea8010, 0x563f36ea8010, {0x563f36ea8010, 0x0}}, 0x7f2abda15200, <>}
     >>> extobj = JSobject(bytes(jsobj) + b'\xaa\xbbEXTRA CONTENT\xcc\xdd')
     >>> extobj['hash'] = bytes.fromhex('12789765b292ae7b')
     >>> extobj['flags']
@@ -154,7 +154,7 @@ Examples:
     >>> extobj
     {
       +0x0  int_type = 0x3 <JStype.FUNC: 3>,
-      +0x0  flags = 0x3 <JSflag.HEAPVAR|OPTIMIZED: 3>,
+      +0x0  flags = 0x3 <JSflag.OPTIMIZED|HEAPVAR: 3>,
       +0x8  hash = 0x7bae92b265977812,
       +0x10 base = {
         number = 0x563f36ea8010,

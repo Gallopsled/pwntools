@@ -204,23 +204,23 @@ class CFlag(CEnum):
         >>> from pwnlib.context import context
         >>> class MapFlag(CFlag):
         ...     _size_type_ = ScalarType.int16_t
-        ...     FILE = 0
-        ...     SHARED = 1
-        ...     PRIVATE = 2
-        ...     DROPPABLE = 8
-        ...     FIXED = 0x10
-        ...     ANON = 0x20
-        ...     _32BIT = 0x40
-        ...     ABOVE4G = 0x80
-        ...     GROWSDOWN = 0x100
         ...     DENYWRITE = 0x800
+        ...     GROWSDOWN = 0x100
+        ...     ABOVE4G = 0x80
+        ...     _32BIT = 0x40
+        ...     ANON = 0x20
+        ...     FIXED = 0x10
+        ...     DROPPABLE = 8
+        ...     PRIVATE = 2
+        ...     SHARED = 1
+        ...     FILE = 0
         ...
         >>> class ProtFlag(CFlag):
         ...     _size_type_ = ScalarType.int16_t
-        ...     NONE = 0
-        ...     READ = 1
-        ...     WRITE = 2
         ...     EXEC = 4
+        ...     WRITE = 2
+        ...     READ = 1
+        ...     NONE = 0
         ...
         >>> class MMapRequest(CStruct):
         ...     _fields_ = [
@@ -243,13 +243,13 @@ class CFlag(CEnum):
         {
           +0x0  addr = 0x0,
           +0x8  length = 0x1000,
-          +0x10 prot = 0x3 <ProtFlag.READ|WRITE: 3>,
-          +0x10 flags = 0x822 <MapFlag.PRIVATE|ANON|DENYWRITE: 2082>,
+          +0x10 prot = 0x3 <ProtFlag.WRITE|READ: 3>,
+          +0x10 flags = 0x822 <MapFlag.DENYWRITE|ANON|PRIVATE: 2082>,
           +0x14 fd = -0x1,
           +0x18 offset = 0x0,
         }
         >>> print(req)
-        {0x0, 0x1000, 0x3 <ProtFlag.READ|WRITE>, 0x822 <MapFlag.PRIVATE|ANON|DENYWRITE>, -0x1, 0x0}
+        {0x0, 0x1000, 0x3 <ProtFlag.WRITE|READ>, 0x822 <MapFlag.DENYWRITE|ANON|PRIVATE>, -0x1, 0x0}
         >>> context.clear()
     """
 
