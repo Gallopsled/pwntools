@@ -1,4 +1,51 @@
-from collections import OrderedDict
+r"""
+C union implementation. Please refer to :class:`CUnion` for actual documentation.
+Some edge cases are covered by following doctests.
+
+Coverage tests:
+    Tests for _calc_layout:
+
+    >>> from pwnlib.util.c_primitives import *
+    >>> from pwnlib.context import context
+    >>> context.clear(arch='amd64')
+    >>> U = mk_anonymous_cunion([('a', mk_anonymous_cchararray(5)), ('b', ScalarType.int)])
+    >>> len(U())
+    8
+    >>> mk_anonymous_cstruct([('tag', ScalarType.char), ('u', U)])().offsetof('u')
+    4
+    >>> Wide = mk_anonymous_cunion([('a', ScalarType.char), ('b', ScalarType.int)], align=8)
+    >>> mk_anonymous_cstruct([('tag', ScalarType.char), ('u', Wide)])().offsetof('u')
+    8
+    >>> context.clear()
+
+    Tests for __init__, __getattr__ and __setattr__:
+
+    >>> mk_anonymous_cunion([])()
+    Traceback (most recent call last):
+    ...
+    ValueError: No field in union or all fields are anonymous
+    >>> mk_anonymous_cunion([('', ScalarType.int)])()
+    Traceback (most recent call last):
+    ...
+    ValueError: No field in union or all fields are anonymous
+    >>> class Broken(CUnion):
+    ...     pass
+    ...
+    >>> Broken()
+    Traceback (most recent call last):
+    ...
+    NotImplementedError: CUnion subclass must define _fields_
+    >>> v = mk_anonymous_cunion([('a', ScalarType.int)])()
+    >>> v.b
+    Traceback (most recent call last):
+    ...
+    AttributeError: 'AnonymousCUnion' object has no attribute 'b'
+    >>> v.a = 1.0
+    Traceback (most recent call last):
+    ...
+    ValueError: Can't set AnonymousCUnion.a with float
+"""
+
 from collections.abc import Iterator
 from dataclasses import field
 from io import TextIOBase
@@ -20,67 +67,85 @@ from pwnlib.util.c_primitives.helpers import (
 
 class CUnion(CompositeType):
     r"""
-    Base type of C union. Like struct, you can access members with dot or like
-    ``dict``. E.g., to access ``sival_int`` in a ``sigval`` instance, one can write
-    ``val.sival_int`` or ``val['sival_int']``. To get bytes representation of
-    ``sival_int``, write ``val[:4]``. See examples below.
+    Base type of C union. User may access union with member's name, like a ``dict``.
+    Of course slice is also acceptable to get ``bytes`` in that region of memory.
+    Empty union is not implemented, just replace it with a ``char``. Bitfields are
+    also not implemented as barely nobody use it. If you do have such demand, you
+    can emulate it with anonymous struct.
 
     Arguments:
-        view: Pass an existing memory view so that variables will be placed on that
-              region of memory later, or ``None`` to allocate a new region of memory
-              to place variables. Passing ``str`` or ``bytes`` is equivalent to
-              passing the underlying memoryview.
+        view: See :attr:`_pv_view`.
         ctx: The context when initializing structure. Set to ``None`` to capture
              context when initializing.
 
     Examples:
+        ``sigval`` from ``signal.h``: an ``int`` and a pointer sharing the
+        same storage.
+
         >>> from pwnlib.util.c_primitives import *
-        >>> class XU(CUnion):
+        >>> class anon(CStruct):
         ...     _fields_ = [
-        ...         ('a', ScalarType.uint),
-        ...         ('b', ScalarType.char),
-        ...         ('c', ScalarType.longlong),
+        ...         ('err1', mk_anonymous_cchararray(6)),
+        ...         ('err2', mk_anonymous_cchararray(7)),
+        ...         ('err3', mk_anonymous_cchararray(6)),
+        ...         ('err4', mk_anonymous_cchararray(6)),
         ...     ]
         ...
-        >>> xu = XU()
-        >>> xu.c = 0x123456789abcdef0
-        >>> xu['b']
-        240
-        >>> xu.b = 0
-        >>> xu.a
-        2596068864
-        >>> xu
+        >>> class ErrorNames(CUnion):
+        ...     _fields_ = [
+        ...         ('errs', mk_anonymous_cchararray(0)),
+        ...         ('strpile', anon),
+        ...     ]
+        ...     # recommends adding type hints to enable LSP auto completion
+        ...     errs: CCharArray
+        ...     strpile: anon
+        ...
+        >>> names = ErrorNames()
+        >>> names.strpile.err1 = b'EPERM\0'
+        >>> names.strpile.err2 = b'ENOENT\0'
+        >>> names.strpile.err3 = b'ESRCH\0'
+        >>> names['strpile'].err4 = b'EINTR\0'
+        >>> names.errs
+        <
+          45 50 45 52 4d 00 45 4e 4f 45 4e 54 00 45 53 52  |EPERM.ENOENT.ESR|
+          43 48 00 45 49 4e 54 52 00                       |CH.EINTR.|
+        >
+        >>> class VarUnion(CUnion):
+        ...     _fields_ = [
+        ...         ('ints', mk_anonymous_carray(ScalarType.int, 0)),
+        ...         ('bytes', mk_anonymous_cchararray(0)),
+        ...     ]
+        ...
+        >>> union = VarUnion(memoryview(bytearray(16)))
+        >>> union['bytes'] = bytes.fromhex('01000000020000000300000004000000')
+        >>> union[3:4] = b'\x1a'
+        >>> union
         {
-          a = 0x9abcde00,
-          b = 0x0 '\x00',
-          c = 0x123456789abcde00,
+          ints = [
+            [0] = 0x1a000001,
+            [1] = 0x2,
+            [2] = 0x3,
+            [3] = 0x4,
+          ],
+          bytes = <01 00 00 1a 02 00 00 00 03 00 00 00 04 00 00 00  |................|>,
         }
-        >>> print(xu)
-        {0x9abcde00, '\x00', 0x123456789abcde00}
-        >>> bytes(xu)
-        b'\x00\xde\xbc\x9axV4\x12'
-        >>> xu[:]
-        b'\x00\xde\xbc\x9axV4\x12'
-        >>> len(xu)
-        8
-        >>> len(mk_anonymous_cunion([('a', mk_anonymous_cchararray(5)), ('b', ScalarType.int)])())
-        8
-        >>> xu[:1] = b'123'
-        Traceback (most recent call last):
-        ...
-        ValueError: Filling bytes larger than sliced memory
-        >>> xu[0] = b'123'
-        Traceback (most recent call last):
-        ...
-        ValueError: 'int' is not supported to access 'XU'
-        >>> xu[-99:] = b'123'
-        Traceback (most recent call last):
-        ...
-        IndexError: Illegal index on memoryview
-        >>> xu.b = 9999
-        Traceback (most recent call last):
-        ...
-        ValueError: pack(): number does not fit within word_size [0, 9999, 256]
+        >>> union[:4]
+        b'\x01\x00\x00\x1a'
+
+        :class:`CUnion` is iterable like a ``dict``:
+
+        >>> union = mk_anonymous_cunion([
+        ...     ('a', ScalarType.int),
+        ...     ('b', ScalarType.uint),
+        ...     ('c', ScalarType.char),
+        ... ])()
+        >>> union.a = 5
+        >>> list(union)
+        ['a', 'b', 'c']
+        >>> list(reversed(union))
+        ['c', 'b', 'a']
+        >>> 'a' in union
+        True
     """
 
     _fields_: list[tuple[str, PwnType]]

@@ -1,3 +1,51 @@
+r"""
+C array implementation. Please refer to :class:`CArray` for actual documentation.
+Some edge cases are covered by following doctests.
+
+Coverage tests:
+    >>> from pwnlib.util.c_primitives import *
+
+    Tests for __setitem__:
+
+    >>> char4 = mk_anonymous_cchararray(4)
+    >>> string4 = mk_anonymous_carray(char4, 4)
+    >>> pile4 = mk_anonymous_carray(string4, 4)
+    >>> pile4()[0] = char4()
+    Traceback (most recent call last):
+    ...
+    ValueError: Can't set char[][] with char[]
+
+    Tests for _calc_layout:
+
+    >>> Wide = mk_anonymous_carray(ScalarType.short, 2, align=8)
+    >>> len(Wide())
+    8
+    >>> mk_anonymous_cstruct([('tag', ScalarType.char), ('pairs', Wide)])().offsetof('pairs')
+    8
+
+    Tests for __init__:
+
+    >>> class Broken(CArray):
+    ...     pass
+    ...
+    >>> Broken()
+    Traceback (most recent call last):
+    ...
+    NotImplementedError: CArray subclass must define _type_ and _count_
+    >>> var_type = mk_anonymous_cchararray(0)
+    >>> mk_anonymous_carray(var_type, 0)(b'aaaaaa')
+    Traceback (most recent call last):
+    ...
+    TypeError: Variable char[][] can't hold variable char[]
+    >>> var_struct = mk_anonymous_cstruct([
+    ...     ('a', ScalarType.int),
+    ...     ('b', ScalarType.char * 0),
+    ... ])
+    >>> var_arr = (var_struct * 1)()
+    >>> print((ScalarType.int * 0)(memoryview(b'')))
+    []
+"""
+
 from collections.abc import Iterator
 from io import TextIOBase
 from typing import Any, Generic, TypeVar, overload
@@ -24,116 +72,69 @@ class CArray(CompositeType, Generic[CArrayItemT]):
     object. E.g., for the definition above, write ``arr[1]`` to access second element,
     or write ``arr[4:8]`` to get bytes representation of second element.
 
+    .. important::
+        The conventions of accessing :class:`PwnValue` are, the length of an instance
+        is always how many bytes it takes and when accessing an instance with
+        ``slice``, the ``slice`` is always considered as byte subscript, instead of
+        member subscript. Take ``int arr[3];`` as an example, ``arr[1:3]`` gives you
+        ``bytes`` content from byte 1 to byte 3, not ``[arr[1], arr[2]]``.
+
     Arguments:
-        view: Pass an existing memory view so that variables will be placed on that
-              region of memory later, or ``None`` to allocate a new region of memory
-              to place variables. Passing ``str`` or ``bytes`` is equivalent to
-              passing the underlying memoryview.
+        view: See :attr:`_pv_view`.
         ctx: The context when initializing structure. Set to ``None`` to capture
              context when initializing.
 
-    Examples:
-        A named array with 4 ints:
+    .. tip::
+        If you don't want to create a named array type, you can invoke
+        :func:`mk_anonymous_carray` or :func:`mk_anonymous_cchararray` to create
+        anonymous types. Or use our syntactic sugar, do as what :mod:`ctypes` does,
+        simply write ``type * count``.
 
+    Examples:
         >>> from pwnlib.util.c_primitives import *
-        >>> from pwnlib.context import context
-        >>> context.clear(arch='i386')
         >>> class Int4(CArray):
-        ...     _type_ = ScalarType.int
+        ...     _type_ = ScalarType.uint
         ...     _count_ = 4
         ...
-        >>> buf = bytearray(32)
-        >>> arr = Int4(memoryview(buf))
+        >>> arr = Int4(memoryview(bytearray(16)))
         >>> arr[-4] = 0x13371337
-        >>> arr[5:9] = b'\xde\xad\xbe\xef'
-        >>> buf[:20]
-        bytearray(b'7\x137\x13\x00\xde\xad\xbe\xef\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00')
-        >>> bytes(arr)[:len(arr)]
-        b'7\x137\x13\x00\xde\xad\xbe\xef\x00\x00\x00\x00\x00\x00\x00'
-        >>> len(arr)
-        16
+        >>> arr[1] = 0xdeadbeef
+        >>> arr[0], arr[1]
+        (322376503, 3735928559)
+        >>> arr[4:8]
+        b'\xef\xbe\xad\xde'
+        >>> arr[1:2]
+        b'\x13'
+        >>> arr[9:10] = b'\x40'
         >>> arr
         [
           [0] = 0x13371337,
-          [1] = 0xbeadde00,
-          [2] = 0xef,
+          [1] = 0xdeadbeef,
+          [2] = 0x4000,
           [3] = 0x0,
         ]
-        >>> for e in arr:
-        ...     print(e)
-        322376503
-        3199065600
-        239
-        0
-        >>> arr[2:6]
-        b'7\x13\x00\xde'
-        >>> arr[1]
-        3199065600
-        >>> arr[1] == arr[-3]
+        >>> print(arr)
+        [0x13371337, 0xdeadbeef, 0x4000, 0x0]
+        >>> len(arr)
+        16
+
+        :class:`CArray` is iterable:
+
+        >>> list(arr)
+        [322376503, 3735928559, 16384, 0]
+        >>> list(reversed(arr))
+        [0, 16384, 3735928559, 322376503]
+        >>> 322376503 in arr
         True
 
-        An anonymous array with 2 composite type elements and 8 as alignment:
+        Use anonymous types or ``*`` if you don't want to name the array:
 
-        >>> anon_struct = mk_anonymous_cstruct([('k', ScalarType.char), ('v', ScalarType.ushort)])
-        >>> anon_cls = mk_anonymous_carray(anon_struct, 2, 8)
-        >>> # anon_cls._align_ == 8, it's not the internal alignment for
-        >>> # elements, but the external alignment for composite types which
-        >>> # contain it.
-        >>> anon = anon_cls()
-        >>> len(anon)
-        8
-        >>> anon[0] = None
-        Traceback (most recent call last):
-        ...
-        ValueError: Can't set AnonymousCStruct with NoneType
-        >>> anon[0] = b'KVPR'
-        >>> print(next(iter(anon)))
-        {'K', 0x5250}
-        >>> class DictLen(CStruct):
-        ...     _fields_ = [
-        ...         ('dict', anon_cls),
-        ...         ('capacity', ScalarType.int),
-        ...     ]
-        ...
-        >>> DictLen().offsetof('capacity')
-        8
-        >>> len(DictLen())
-        16
-        >>> # dict: 8B + 8B padding; capacity: 4B + 12B padding
-
-        Array length can be 0, but the only way to use it is via ``CStruct``.
-
-        >>> from pwnlib.util.packing import p64
-        >>> class Chunk(CStruct):
-        ...     _fields_ = [
-        ...         ('prev_size', ScalarType.ulong),
-        ...         ('size', ScalarType.long),
-        ...         ('chunk', mk_anonymous_cchararray(0)),
-        ...     ]
-        ...
-        >>> context.clear(arch='amd64')
-        >>> buf = p64(0) + p64(0x21) + b''.ljust(0x10, b'A') + p64(0x20)
-        >>> Chunk(memoryview(buf))
-        {
-          +0x0  prev_size = 0x0,
-          +0x8  size = 0x21,
-          +0x10 chunk = <
-            41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41  |AAAAAAAAAAAAAAAA|
-            20 00 00 00 00 00 00 00                          | .......|
-          >,
-        }
-
-        Initialize a 0-size array with ``None`` or 0-size ``memoryview`` is invalid.
-
-        >>> vararr = mk_anonymous_carray(ScalarType.int, 0)
-        >>> vararr()
-        Traceback (most recent call last):
-        ...
-        BufferError: The len of AnonymousCArray[int] is 0, view must not be empty
-        >>> vararr(memoryview(b''))
-        Traceback (most recent call last):
-        ...
-        BufferError: The len of AnonymousCArray[int] is 0, view must not be empty
+        >>> int3 = mk_anonymous_carray(ScalarType.int, 3)
+        >>> print(int3(b'\x01\x00\x00\x00\x02\x00\x00\x00\x03\x00\x00\x00'))
+        [0x1, 0x2, 0x3]
+        >>> char3 = ScalarType.byte * 3
+        >>> print(char3(b'ABC'))
+        <41 42 43>
     """
 
     _type_: type[CArrayItemT]
@@ -278,6 +279,16 @@ class CCharArray(CArray[CChar]):
     """
     A specific array type targeting char array. Set variable with this type will print
     hexdump of elements.
+
+    Examples:
+        >>> alphatable = mk_anonymous_cchararray(26)(b'ABCDEFGHIJKLMNOPQRSTUVWXYZ')
+        >>> alphatable
+        <
+          41 42 43 44 45 46 47 48 49 4a 4b 4c 4d 4e 4f 50  |ABCDEFGHIJKLMNOP|
+          51 52 53 54 55 56 57 58 59 5a                    |QRSTUVWXYZ|
+        >
+        >>> print(alphatable)
+        <41 42 43 44 45 46 47 48 49 4a 4b 4c 4d 4e 4f 50 51 52 53 54 55 56 57 58 59 5a>
     """
 
     _type_ = ScalarType.char

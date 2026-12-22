@@ -1,193 +1,172 @@
 r"""
 A generic module to construct C data types with pure Python. Downstream data types may
-combine basic types in ``ScalarType`` and ``CArray``, ``CStruct`` and ``CUnion`` in
-this module to implement basically all C types.
+combine :class:`CArray`, :class:`CStruct` and :class:`CUnion` with scalar types in
+:class:`ScalarType` in this module to implement basically all C types.
 
-This module provides some features that ``ctypes`` can not:
+To demonstrate meaningful numbers, you can inherit :class:`CEnum` or :class:`CFlag`
+with given integer type. For example, you can visualize the ``_flags`` in ``_IO_FILE``
+from glibc with :class:`CFlag`.
+
+This module provides some features that :mod:`ctypes` can not:
 
 1. User may access composite variables with ``slice`` to fetch memory.
 2. User may set composite members with ``bytes`` object.
 3. Easy to layout arch-specific types or layout in packed form. e.g., layout pointer
-   for 32-bit types but on 64-bit Python.
+   for ``mipsbe`` target but on ``amd64`` Python.
 4. Directly return ``int`` on basic types.
 5. Print composite types in a pwner-friendly form.
 
+For detailed documentations, please refer to corresponding modules. This package is
+built for struct developers, not for generic pwners. If you would like to implement
+some common types in daily hacking for agile structure construction, please read the
+documentations. If you would like to use dedicated structures, e.g., ``_IO_FILE``,
+please refer to documentations of the structure.
+
+Down below is a complex type example showing how to create a forged JS type and
+get its memory.
+
+.. code-block:: c
+    enum JStype {
+        SMALLINT = 0,
+        BIGINT = 1,
+        FLOAT = 2,
+        FUNC = 3,
+        STRING = 4,
+        TYPE_IN_JS = 5,
+        NULL = 6
+    };
+    #define JS_HEAPVAR 1
+    #define JS_OPTIMIZED 2
+    #define JS_NATIVE 4
+    struct JSstring __attribute__((packed)) {
+        void *buf;
+        uint32_t size;
+    };
+    typedef void func_t(void *);
+    union JSbase {
+        int64_t number;
+        double _double;
+        func_t *function;
+        void *description;
+        struct JSstring string;
+    };
+    struct JSobject {
+        uint16_t int_type: 5;
+        uint16_t flags: 5;
+        uint64_t hash;
+        union JSbase base;
+        void *code_blob;
+        char ext[0] __attribute__((aligned(16)));
+    };
+
 Examples:
-    Now let's try to emulate a complicated composite type with the following signature:
-
-    .. code-block:: c
-
-        enum Token {
-            NONE = 0,
-            READ = 1,
-            WRITE = 2,
-        };
-
-        enum __attribute__((packed)) Perm {
-            R = 1,
-            W = 2,
-            X = 4,
-        };
-
-        typedef char Name[8];
-        typedef unsigned short Scores[3];
-
-        struct AutoHeader {
-            char tag;
-            enum Perm perm;
-            void *cursor;
-            enum Token kind;
-            Name name;
-        };
-
-        struct __attribute__((packed)) ManualPair {
-            unsigned short lo;
-            void *target;
-            unsigned int tail;
-            unsigned int extra;
-        };
-
-        union Payload {
-            char raw[0];
-            Scores scores;
-            struct ManualPair pair;
-        };
-
-        struct Packet {
-            struct AutoHeader header;
-            union Payload payload;
-            enum Token tokens[2];
-            enum Perm perm;
-            void *handler;
-        };
-
     >>> from pwnlib.util.c_primitives import *
-    >>> from enum import IntEnum, IntFlag
     >>> from pwnlib.context import context
+    >>> from pwnlib.util.packing import flat
     >>> context.clear(arch='amd64')
-    >>> class Token(IntEnum):
-    ...     NONE = 0
-    ...     READ = 1
-    ...     WRITE = 2
+    >>> class JStype(CEnum):
+    ...     _size_type_ = ScalarType.u16
+    ...     SMALLINT = 0
+    ...     BIGINT = 1
+    ...     FLOAT = 2
+    ...     FUNC = 3
+    ...     STRING = 4
+    ...     TYPE_IN_JS = 5
+    ...     NULL = 6
     ...
-    >>> class Perm(IntFlag):
-    ...     R = 1
-    ...     W = 2
-    ...     X = 4
+    >>> class JSflag(CFlag):
+    ...     _size_type_ = ScalarType.u16
+    ...     HEAPVAR = 1
+    ...     OPTIMIZED = 2
+    ...     NATIVE = 4
     ...
-    >>> class CToken(CEnum):
-    ...     _size_type_ = ScalarType.uint
-    ...     _disp_type_ = Token
-    ...
-    >>> class CPerm(CFlag):
-    ...     _size_type_ = ScalarType.uchar
-    ...     _disp_type_ = Perm
-    ...
-    >>> class Name(CCharArray):
-    ...     _count_ = 8
-    ...
-    >>> class Scores(CArray):
-    ...     _type_ = ScalarType.ushort
-    ...     _count_ = 3
-    ...
-    >>> Tokens = mk_anonymous_carray(CToken, 2)
-    >>> class AutoHeader(CStruct):
+    >>> class JSstring(CStruct):
     ...     _fields_ = [
-    ...         ('tag', ScalarType.char),
-    ...         ('perm', CPerm),
-    ...         ('cursor', ScalarType.void_p),
-    ...         ('kind', CToken),
-    ...         ('name', Name),
+    ...         ('buf', ScalarType.void_p),
+    ...         ('size', ScalarType.uint32_t),
+    ...     ]
+    ...     _packed_ = True
+    ...
+    >>> class JSbase(CUnion):
+    ...     _fields_ = [
+    ...         ('number', ScalarType.int64_t),
+    ...         ('double', ScalarType.double),
+    ...         ('function', ScalarType.void_p),
+    ...         ('description', ScalarType.void_p),
+    ...         ('string', JSstring),
     ...     ]
     ...
-    >>> class ManualPair(CStruct):
-    ...     # force offset, but not packed
+    >>> class JSobject(CStruct):
     ...     _fields_ = [
-    ...         ('lo', ScalarType.ushort, 0, 0),
-    ...         ('target', ScalarType.void_p, 2, 2),
-    ...         ('tail', ScalarType.uint, 10, 10),
-    ...         ('extra', ScalarType.uint, 14, 14),
+    ...         ('int_type', JStype @ 5),
+    ...         ('flags', JSflag @ 5),
+    ...         ('hash', ScalarType.uint64_t),
+    ...         ('base', JSbase),
+    ...         ('code_blob', ScalarType.void_p),
+    ...         ('ext', mk_anonymous_cchararray(0, 16)),
     ...     ]
     ...
-    >>> class Payload(CUnion):
-    ...     _fields_ = [
-    ...         ('raw', mk_anonymous_cchararray(0)),
-    ...         ('scores', Scores),
-    ...         ('pair', ManualPair),
-    ...     ]
-    ...
-    >>> class Packet(CStruct):
-    ...     _fields_ = [
-    ...         ('header', AutoHeader),
-    ...         ('payload', Payload),
-    ...         ('tokens', Tokens),
-    ...         ('perm', CPerm),
-    ...         ('handler', ScalarType.void_p),
-    ...     ]
-    ...
-    >>> pkt = Packet()
-    >>> pkt.payload.pair.offsetof('tail')
-    10
-    >>> len(pkt.payload)
-    24
-    >>> len(pkt)
-    80
-    >>> pkt.header.tag = b'M'
-    >>> pkt.header.perm = Perm.R
-    >>> pkt.header.cursor = 0x1122334455667788
-    >>> pkt.header.kind = Token.READ + 0xaa00
-    >>> pkt.header.name = b'payload!'
-    >>> pkt.payload[:2] = b'\xef\xbe'
-    >>> pkt.payload['pair'].target = 0x4041424344454647
-    >>> pkt.payload.pair.tail = 0x21444150
-    >>> pkt.tokens[0] = Token.READ
-    >>> pkt.tokens[1] = 0x99
-    >>> pkt.perm = Perm.X
-    >>> pkt.handler = 0x7f0643fa3f60
-    >>> pkt.header[12:20] = b'PWN!\x02'
-    >>> pkt
+    >>> jsobj = JSobject()
+    >>> jsobj.int_type = JStype.FUNC
+    >>> jsobj.flags = JSflag.HEAPVAR | JSflag.OPTIMIZED
+    >>> jsobj.base.function = 0x563f36ea8010
+    >>> jsobj.hash = bytes.fromhex('3b18c8b4ef303702')
+    >>> jsobj.code_blob = 0x7f2abda15200
+    >>> print(jsobj)
+    {0x3 <JStype.FUNC>, 0x3 <JSflag.HEAPVAR|OPTIMIZED>, 0x23730efb4c8183b, {0x563f36ea8010, 4.6852000270113e-310, 0x563f36ea8010, 0x563f36ea8010, {0x563f36ea8010, 0x0}}, 0x7f2abda15200, <>}
+    >>> extobj = JSobject(bytes(jsobj) + b'\xaa\xbbEXTRA CONTENT\xcc\xdd')
+    >>> extobj['hash'] = bytes.fromhex('12789765b292ae7b')
+    >>> extobj['flags']
+    3
+    >>> extobj.base.double
+    4.6852000270113e-310
+    >>> extobj
     {
-      +0x0  header = {
-        +0x0  tag = 0x4d 'M',
-        +0x1  perm = 0x1 <Perm.R: 1>,
-        +0x8  cursor = 0x214e575055667788,
-        +0x10 kind = 0x2 <Token.WRITE: 2>,
-        +0x14 name = <70 61 79 6c 6f 61 64 21  |payload!|>,
-      },
-      +0x20 payload = {
-        raw = <
-          ef be 47 46 45 44 43 42 41 40 50 41 44 21 00 00  |..GFEDCBA@PAD!..|
-          00 00 00 00 00 00 00 00                          |........|
-        >,
-        scores = [
-          [0] = 0xbeef,
-          [1] = 0x4647,
-          [2] = 0x4445,
-        ],
-        pair = {
-          +0x0 lo = 0xbeef,
-          +0x2 target = 0x4041424344454647,
-          +0xa tail = 0x21444150,
-          +0xe extra = 0x0,
+      +0x0  int_type = 0x3 <JStype.FUNC: 3>,
+      +0x0  flags = 0x3 <JSflag.HEAPVAR|OPTIMIZED: 3>,
+      +0x8  hash = 0x7bae92b265977812,
+      +0x10 base = {
+        number = 0x563f36ea8010,
+        double = 4.6852000270113e-310,
+        function = 0x563f36ea8010,
+        description = 0x563f36ea8010,
+        string = {
+          +0x0 buf = 0x563f36ea8010,
+          +0x8 size = 0x0,
         },
       },
-      +0x38 tokens = [
-        [0] = 0x1 <Token.READ: 1>,
-        [1] = 0x99,
-      ],
-      +0x40 perm = 0x4 <Perm.X: 4>,
-      +0x48 handler = 0x7f0643fa3f60,
+      +0x20 code_blob = 0x7f2abda15200,
+      +0x30 ext = <
+        aa bb 45 58 54 52 41 20 43 4f 4e 54 45 4e 54 cc  |..EXTRA CONTENT.|
+        dd                                               |.|
+      >,
     }
-    >>> print(pkt)
-    {{'M', 0x1 <Perm.R>, 0x214e575055667788, 0x2 <Token.WRITE>, <70 61 79 6c 6f 61 64 21>}, {<ef be 47 46 45 44 43 42 41 40 50 41 44 21 00 00 00 00 00 00 00 00 00 00>, [0xbeef, 0x4647, 0x4445], {0xbeef, 0x4041424344454647, 0x21444150, 0x0}}, [0x1 <Token.READ>, 0x99], 0x4 <Perm.X>, 0x7f0643fa3f60}
-    >>> pkt.header = b' ' * 0x100
-    Traceback (most recent call last):
-    ...
-    ValueError: Setting bytes larger than AutoHeader
-    >>> newscore = Scores()
-    >>> pkt.payload['scores'] = newscore
-    >>> print(pkt.payload.raw)
-    <00 00 00 00 00 00 43 42 41 40 50 41 44 21 00 00 00 00 00 00 00 00 00 00>
+    >>> code_off = extobj.offsetof('code_blob')
+    >>> extobj[code_off + 2:code_off + 4]
+    b'\xa1\xbd'
+    >>> extobj.base.string[9:10] = b'\x80'
+    >>> extobj.base
+    {
+      number = 0x563f36ea8010,
+      double = 4.6852000270113e-310,
+      function = 0x563f36ea8010,
+      description = 0x563f36ea8010,
+      string = {
+        +0x0 buf = 0x563f36ea8010,
+        +0x8 size = 0x8000,
+      },
+    }
+    >>> bytes(extobj)
+    b'c\x00\x00\x00\x00\x00\x00\x00\x12x\x97e\xb2\x92\xae{\x10\x80\xea6?V\x00\x00\x00\x80\x00\x00\x00\x00\x00\x00\x00R\xa1\xbd*\x7f\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xaa\xbbEXTRA CONTENT\xcc\xdd'
+    >>> flat(extobj) == bytes(extobj)
+    True
+    >>> len(extobj)
+    65
+    >>> len(jsobj)
+    48
+    >>> len(extobj.base.string)
+    12
+    >>> context.clear()
 """
 
 from pwnlib.util.c_primitives.c_array import (
@@ -210,7 +189,7 @@ from pwnlib.util.c_primitives.c_scalar import (
     CVoidP,
     CWCharT,
     ScalarType,
-    mk_named_scalar,
+    mk_named_cscalar,
 )
 from pwnlib.util.c_primitives.c_struct import CStruct, mk_anonymous_cstruct
 from pwnlib.util.c_primitives.c_union import CUnion, mk_anonymous_cunion
@@ -248,5 +227,5 @@ __all__ = [
     'mk_anonymous_cchararray',
     'mk_anonymous_cstruct',
     'mk_anonymous_cunion',
-    'mk_named_scalar',
+    'mk_named_cscalar',
 ]

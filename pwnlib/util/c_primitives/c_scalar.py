@@ -1,3 +1,83 @@
+r"""
+Basic C scalar types like ``int``, ``long``, etc. These :class:`PwnValue` subclasses
+are containers to hold runtime memory values with customizable behaviors. Users may
+inherit some type and rewrite the :meth:`CInt._print_to_stream` to render number
+object into string in a different style. Please scroll down to view detailed scalar
+type definitions. Some edge cases are covered by following doctests.
+
+.. note::
+    AVR and MSP430 are not modelled, you may get wrong results setting context with
+    them.
+
+Coverage tests:
+    Tests for big endian float:
+
+    >>> from pwnlib.util.c_primitives import *
+    >>> from pwnlib.context import context
+    >>> with context.local(arch='mips', endian='big'):
+    ...     big_endian = CDouble()
+    ...     big_endian._copy_from(1.5)
+    ...     print(bytes(big_endian))
+    b'?\xf8\x00\x00\x00\x00\x00\x00'
+
+    Tests for Windows/Apple ``long``, ``long long``, ``void *``, ``double``
+    and ``wchar_t``:
+
+    >>> def print_layout():
+    ...     ctx = PwnValue._get_fingerprint(None)
+    ...     u = lambda layout: (layout.size, layout.align)
+    ...     print(
+    ...         u(ScalarType.long._get_layout(ctx)),
+    ...         u(ScalarType.longlong._get_layout(ctx)),
+    ...         u(ScalarType.void_p._get_layout(ctx)),
+    ...         u(ScalarType.wchar_t._get_layout(ctx)),
+    ...         u(ScalarType.double._get_layout(ctx)),
+    ...     )
+    >>> with context.local(arch='i386', os='linux'):
+    ...     print_layout()
+    (4, 4) (8, 4) (4, 4) (4, 4) (8, 4)
+    >>> with context.local(arch='amd64', os='linux'):
+    ...     print_layout()
+    (8, 8) (8, 8) (8, 8) (4, 4) (8, 8)
+    >>> with context.local(arch='i386', os='windows'):
+    ...     print_layout()
+    (4, 4) (8, 8) (4, 4) (2, 2) (8, 8)
+    >>> with context.local(arch='amd64', os='windows'):
+    ...     print_layout()
+    (4, 4) (8, 8) (8, 8) (2, 2) (8, 8)
+    >>> with context.local(arch='arm', os='darwin'):
+    ...     print_layout()
+    (4, 4) (8, 4) (4, 4) (4, 4) (8, 4)
+    >>> with context.local(arch='aarch64', os='darwin'):
+    ...     print_layout()
+    (8, 8) (8, 8) (8, 8) (4, 4) (8, 8)
+
+    Tests triggering defensive traps in __init__ (they should never be triggered
+    when constructing any object as they should be probed by CStruct):
+
+    >>> from pwnlib.util.c_primitives.helpers import BitField
+    >>> CInt(b'\x00' * 4, bitfield=BitField(0, 0))
+    Traceback (most recent call last):
+    ...
+    ValueError: Sorry, bitlen == 0 placement is unsupported
+    >>> CInt(b'\x00' * 4, bitfield=BitField(30, 4))
+    Traceback (most recent call last):
+    ...
+    ValueError: bitstart+bitlen=34 exceeds the integer range
+    >>> broken = BitField(0, 4)
+    >>> broken.start = -1
+    >>> CInt(b'\x00' * 4, bitfield=broken)
+    Traceback (most recent call last):
+    ...
+    ValueError: bitstart=-1 exceeds the integer range
+    >>> broken = BitField(0, 4)
+    >>> broken.length = -1
+    >>> CInt(b'\x00' * 4, bitfield=broken)
+    Traceback (most recent call last):
+    ...
+    ValueError: Invalid bitlen=-1
+"""
+
 import struct
 from collections.abc import Callable
 from io import TextIOBase
@@ -18,6 +98,7 @@ class CInt(PwnValue):
     r"""
     Represents ``int`` keyword in C. The scalar instance can hold a number, or
     access the number through the underlying buffer with bitfield convention.
+    For signed ``int``, please use :attr:`ScalarType.int`.
 
     Dirty hacks:
         Scalar sizes follow the C data model, but some targets align 8-byte
@@ -37,13 +118,52 @@ class CInt(PwnValue):
               https://learn.microsoft.com/en-us/cpp/cpp/data-type-ranges
 
     Arguments:
-        view: Existing memory view, generate memory view with given bytes, or create
-              a new buffer to hold the value.
+        view: See :attr:`_pv_view`.
         ctx: The context when initializing the scalar. Set to ``None`` to capture
              context when initializing.
         bitfield: The bitfield description attached to the integer when constructing
                   a struct. Note the checks are performed when calculating the layout
                   of the struct, so the checks here should never be triggered.
+
+    Examples:
+        A regular ``int`` with 4-byte storage:
+
+        >>> buf = bytearray(4)
+        >>> val = ScalarType.int(memoryview(buf))
+        >>> val
+        0x0
+        >>> val._copy_from(-1)
+        >>> val == -1
+        True
+        >>> val
+        -0x1
+        >>> int(val)
+        4294967295
+        >>> buf
+        bytearray(b'\xff\xff\xff\xff')
+        >>> val._copy_from(0x99)
+        >>> val == 0x99
+        True
+        >>> int(val)
+        153
+        >>> buf
+        bytearray(b'\x99\x00\x00\x00')
+
+        An ``int`` with bitfield set:
+
+        >>> from pwnlib.util.c_primitives.helpers import *
+        >>> valb = CInt(memoryview(buf), bitfield=BitField(4, 12))
+        >>> valb
+        0x9
+        >>> valb._copy_from(0xaaa)
+        >>> valb._copy_from(0xaaaa)
+        Traceback (most recent call last):
+        ...
+        ValueError: value=43690 is out of [0, 4095]
+        >>> val
+        0xaaa9
+        >>> int(valb)
+        2730
     """
 
     _bitfield: BitField | None
@@ -155,6 +275,26 @@ class CChar(CInt):
     """
     Represents ``char`` keyword in C. The scalar instance can hold a number, or
     access the number through the underlying buffer with bitfield convention.
+
+    Define ``char`` unsigned here.
+
+    Examples:
+        >>> char = CChar(b'P')
+        >>> char
+        0x50 'P'
+        >>> print(char)
+        'P'
+        >>> char == 'P'
+        True
+        >>> char == b'P'
+        True
+        >>> CChar()
+        0x0 '\\x00'
+
+        Bitfield char will not display character.
+
+        >>> CChar(b'P', bitfield=BitField(4, 4))
+        0x5
     """
 
     @classmethod
@@ -182,6 +322,22 @@ class CBool(CInt):
     """
     Represents ``bool`` keyword in C. The scalar instance can hold a number, or
     access the number through the underlying buffer with bitfield convention.
+
+    Examples:
+        >>> from pwnlib.util.c_primitives import mk_anonymous_carray
+        >>> buf = bytearray(b'X')
+        >>> boolarr = mk_anonymous_carray(CBool, 1)(memoryview(buf))
+        >>> print(boolarr)
+        [0x58 (True)]
+        >>> boolarr[0] = True
+        >>> print(boolarr)
+        [0x1 (True)]
+        >>> boolarr[0] = False
+        >>> print(boolarr)
+        [0x0 (False)]
+        >>> boolarr[0] = 0x50
+        >>> 0x50 in boolarr, True in boolarr, False in boolarr
+        (True, True, False)
     """
 
     def _copy_from(self, value: Any) -> type[Any] | None:
@@ -295,8 +451,40 @@ class CWCharT(CInt):
 
 class CFloat(PwnValue):
     """
-    Represents ``float`` keyword in C. The scalar instance can hold a number, or
-    access the number through the underlying buffer with bitfield convention.
+    Represents ``float`` keyword in C.
+
+    .. note::
+        The ``float`` type in Python is 64-bit floating-point number, so setting
+        :class:`CFloat` with Python ``float`` is inaccurate.
+
+    Examples:
+        >>> from pwnlib.util.c_primitives import mk_anonymous_carray
+        >>> buf = bytearray(bytes.fromhex('00 00 c0 3e'))
+        >>> fl = CFloat(memoryview(buf))
+        >>> fl
+        0.375
+        >>> floats = mk_anonymous_carray(CFloat, 1)(memoryview(buf))
+        >>> floats[0] = 35
+        >>> print(floats)
+        [35.0]
+        >>> 35 in floats
+        True
+        >>> floats[0] = 1.25
+        >>> print(floats)
+        [1.25]
+        >>> floats[0] = bytes.fromhex('00007ac2')
+        >>> print(floats)
+        [-62.5]
+        >>> -62 in floats
+        False
+        >>> -62.5 in floats
+        True
+        >>> b'\\x00\\x00\\x7a\\xc2' in floats
+        True
+        >>> floats[0] = 3.0266874179647486e+267
+        Traceback (most recent call last):
+        ...
+        OverflowError: float too large to pack with f format
     """
 
     _desc_fmt_: str = 'f'
@@ -359,8 +547,15 @@ class CFloat(PwnValue):
 
 class CDouble(CFloat):
     """
-    Represents ``double`` keyword in C. The scalar instance can hold a number, or
-    access the number through the underlying buffer with bitfield convention.
+    Represents ``double`` keyword in C.
+
+    Examples:
+        Python use 64-bit floating-point number, exactly matchs ``double``.
+
+        >>> double = CDouble()
+        >>> double._copy_from(3.0266874179647486e+267)
+        >>> double == 3.0266874179647486e+267
+        True
     """
 
     _desc_fmt_: str = 'd'
@@ -403,11 +598,11 @@ def mk_named_cscalar(
         Generated new type.
 
     Examples:
-        >>> from io import TextIOBase
-        >>> def print_pid(self, s: TextIOBase, v: bool, i: int) -> None:
+        >>> from pwnlib.util.c_primitives import *
+        >>> def print_pid(self, s, v, i):
         ...     s.write(repr(int(self)))
         ...
-        >>> pid_t = mk_named_scalar('pid_t', ScalarType.int, print_pid)
+        >>> pid_t = mk_named_cscalar('pid_t', ScalarType.int, True, print_pid)
         >>> pid = pid_t()
         >>> pid._copy_from(1337)
         >>> pid

@@ -1,3 +1,101 @@
+r"""
+The base class implementation. Please refer to :class:`PwnValue` for actual
+documentation. Some edge cases are covered by following doctests.
+
+Coverage tests:
+    Tests for __getitem__ and __setitem__:
+
+    >>> from pwnlib.util.c_primitives import *
+    >>> v = ScalarType.int64_t(memoryview(bytearray(b'AABBCCDD')))
+    >>> v[1:3:0]
+    Traceback (most recent call last):
+    ...
+    ValueError: slice step cannot be zero
+    >>> v[::2]
+    Traceback (most recent call last):
+    ...
+    ValueError: slice step must be 1 to access bytes
+    >>> v['w']
+    Traceback (most recent call last):
+    ...
+    TypeError: 'str' is not supported to access 'int64_t'
+    >>> v[1:3:0] = b'x'
+    Traceback (most recent call last):
+    ...
+    ValueError: slice step cannot be zero
+    >>> v[::2] = b'x'
+    Traceback (most recent call last):
+    ...
+    ValueError: slice step must be 1 to access bytes
+    >>> v['w'] = b'x'
+    Traceback (most recent call last):
+    ...
+    TypeError: 'str' is not supported to access 'int64_t'
+    >>> v[1:4] = b'ABCD'
+    Traceback (most recent call last):
+    ...
+    ValueError: Filling bytes larger than sliced memory
+    >>> v[0:2] = 42  # only bytes-like values can be written
+    Traceback (most recent call last):
+    ...
+    TypeError: 'int' object is not iterable
+
+    Tests for __init__:
+
+    >>> i32 = ScalarType.i32
+    >>> i32(memoryview(b'12345678')[::2])
+    Traceback (most recent call last):
+    ...
+    TypeError: memoryview: casts are restricted to C-contiguous views
+    >>> i32(b'1')
+    Traceback (most recent call last):
+    ...
+    ValueError: view is smaller than the i32 (4)
+    >>> mk_anonymous_cchararray(0)()
+    Traceback (most recent call last):
+    ...
+    BufferError: The len of char[] is 0, view must not be None
+    >>> i32(b'1234')._pv_view.readonly
+    False
+
+    Tests for _get_layout:
+
+    >>> mk_named_cscalar('whatever', i32, align=5)()
+    Traceback (most recent call last):
+    ...
+    ValueError: Forced align must be a power of 2, not 5
+
+    Tests for _copy_from:
+
+    >>> int1 = (ScalarType.int * 1)()
+    >>> int1[0] = b'0' * 8
+    Traceback (most recent call last):
+    ...
+    ValueError: Setting bytes larger than int
+    >>> var_arr = ScalarType.int * 0
+    >>> var_struct = mk_anonymous_cstruct([('a', var_arr)])
+    >>> var1 = var_struct(b'00000000')
+    >>> var2 = var_struct(b'111111111111')
+    >>> var1.a = var2.a
+    >>> var2.a = var1.a
+
+    Functions need to be implemented by subclasses:
+
+    >>> PwnValue()
+    Traceback (most recent call last):
+    ...
+    NotImplementedError
+    >>> PwnValue._get_self(i32())
+    Traceback (most recent call last):
+    ...
+    NotImplementedError
+    >>> from io import StringIO
+    >>> PwnValue._print_to_stream(i32(), StringIO(), False, 0)
+    Traceback (most recent call last):
+    ...
+    NotImplementedError
+"""
+
 from __future__ import annotations
 
 from io import StringIO, TextIOBase
@@ -38,7 +136,7 @@ class PwnValueMeta(type):
 class PwnValue(metaclass=PwnValueMeta):
     """
     The base type of composite C types. DO NOT inherit this class when implementing
-    a specific C type. Use specific class down below.
+    a specific C type. Inherit specific classes like :class:`CStruct` instead.
 
     All variables, including basic C types, are not stored with value directly. Instead,
     the component offset and size is stored, and the actual value is fetched via memory.
@@ -48,32 +146,14 @@ class PwnValue(metaclass=PwnValueMeta):
     variable value, helping pwners write exploits painlessly.
 
     Arguments:
-        view: Pass an existing memory view so that variables will be placed on that
-              region of memory later, or ``None`` to allocate a new region of memory
-              to place variables. Passing ``str`` or ``bytes`` is equivalent to
-              passing the underlying memoryview.
+        view: See :attr:`_pv_view`.
         ctx: The context when initializing structure. Set to ``None`` to capture
              context when initializing.
 
     Raises:
         ValueError: ``sizeof(view)`` is less than the size of the struct.
         TypeError: ``view`` is not C-continuous
-
-    Examples:
-        You can't create :py:class:`PwnValue` with noncontinuous memoryview.
-        The underlying buffer (if specified) can not be too small to hold the type.
-
-        >>> from pwnlib.util.c_primitives.c_scalar import CInt
-        >>> view = memoryview(b'12345678')[::2]
-        >>> CInt(view)
-        Traceback (most recent call last):
-        ...
-        TypeError: memoryview: casts are restricted to C-contiguous views
-        >>> CInt(b'1')
-        Traceback (most recent call last):
-        ...
-        ValueError: view is smaller than the CInt (4)
-
+        BufferError: ``sizeof(view) == 0`` (variable), and ``view`` is not provided.
     """
 
     # One target is the common case, so keep a tuple; the second distinct
@@ -89,6 +169,9 @@ class PwnValue(metaclass=PwnValueMeta):
     Optional specific alignment for the type itself. (Not for inner types.)
     Leave it unset to follow default compiler behavior.
 
+    This field is equivalent to set ``__attribute__((aligned(n)))`` on a type
+    when writing C.
+
     This is looked up on the exact class only; it is intentionally not
     inherited.  A subclass that needs a custom alignment must set its own.
 
@@ -103,7 +186,29 @@ class PwnValue(metaclass=PwnValueMeta):
     inherited, so a fixed-size subclass of a variable type stays fixed.
     """
     _pv_buf: bytearray | None
+    """
+    The underlying buffer for :attr:`_pv_view` if anything but a ``memoryview``
+    is passed when constructing :class:`PwnValue`.
+    """
     _pv_view: memoryview
+    """
+    The view to manipulate the ``view`` argument. For a user, ``view`` can be:
+
+    1. ``None``:
+        A new buffer is allocated and assigned to :attr:`_pv_buf`. The size of the
+        buffer is determined by actual type. Then a ``memoryview`` is created on the
+        buffer. Great to create a completely empty composite type.
+    2. ``memoryview``:
+        No buffer will be allocated, ``view`` will be directly assigned to
+        :attr:`_pv_view`. Basically this is used when constructing composite types
+        recursively.
+    3. ``bytes``, ``str`` or ``bytearray``:
+        A new buffer is allocated and ``view`` will be copied into the buffer.
+        The size of the buffer is determined by the actual type or the ``view``
+        provided by user depending on whether the actual type is variable.
+        Then buffer is assigned to :attr:`_pv_buf` and ``memoryview`` is created on
+        the buffer. Great to create a composite type instance with given bytes.
+    """
     _pv_len: int
     _pv_ctx: OSFingerprint
 
@@ -199,6 +304,7 @@ class PwnValue(metaclass=PwnValueMeta):
     def _copy_from(self, value: Any) -> type[Any] | None:
         """
         Sets a variable with a buffer, or an object of the same type.
+        If buffer is smaller than ``self``, the rest part is filled with ``b'\\x00'``.
 
         .. important::
             Child class may extend this method to allow more ``value`` types,
@@ -209,6 +315,21 @@ class PwnValue(metaclass=PwnValueMeta):
 
         Returns:
             ``None`` if succeeded, or the type of ``value``.
+
+        Examples:
+            >>> from pwnlib.util.c_primitives import *
+            >>> arr = mk_anonymous_carray(CInt, 1)()
+            >>> print(arr)
+            [0x0]
+            >>> arr[0] = ScalarType.int(b'ABCD')
+            >>> print(arr)
+            [0x44434241]
+            >>> arr[0] = CInt(b'DCBA')
+            >>> print(arr)
+            [0x41424344]
+            >>> arr[0] = b'aa'
+            >>> print(arr)
+            [0x6161]
         """
         if isinstance(value, (str, bytes, bytearray)):
             b = _need_bytes(value)
@@ -331,9 +452,40 @@ class PwnValue(metaclass=PwnValueMeta):
         return bytes(self._pv_view)
 
     def __flat__(self) -> bytes:
+        """
+        When calling :func:`pwnlib.util.packing.flat` on :class:`PwnValue` instances,
+        they are expanded to bytes.
+
+        Examples:
+            >>> from pwnlib.util.c_primitives import *
+            >>> from pwnlib.util.packing import flat
+            >>> value = ScalarType.int()
+            >>> value._copy_from(0x44434241)
+            >>> flat(value, b'!')
+            b'ABCD!'
+        """
         return bytes(self)
 
     def __eq__(self, value: object, /) -> bool:
+        """
+        When comparing :class:`PwnValue` against some object, if the object is
+        bytes-like, underlying memory bytes is compared. If the object is the same
+        type, comparing underlying memory is also the fastest method.
+
+        Examples:
+            >>> from pwnlib.util.c_primitives.c_scalar import ScalarType
+            >>> v = ScalarType.int(b'1234')
+            >>> v == b'1234'
+            True
+            >>> barr = bytearray(4)
+            >>> barr[:] = b'1234'
+            >>> v == ScalarType.int(barr)
+            True
+            >>> v == b'4321'
+            False
+            >>> v == [0x44, 0x43, 0x42, 0x41]
+            False
+        """
         if isinstance(value, (str, bytes, bytearray)):
             return self._pv_view == _need_bytes(value)
         if not isinstance(value, PwnValue) or type(self) is not type(value):
@@ -341,14 +493,49 @@ class PwnValue(metaclass=PwnValueMeta):
         return self._pv_view == value._pv_view
 
     def __getitem__(self, key: slice) -> bytes:
+        """
+        All :class:`PwnValue` instances can be accessed by slice, the slice object
+        will be passed to the underlying ``memoryview`` and return ``bytes`` back.
+
+        Raises:
+            ValueError: The slice step is not 1.
+            KeyError: ``key`` is not supported.
+
+        Examples:
+            >>> from pwnlib.util.c_primitives.c_scalar import ScalarType
+            >>> v = ScalarType.int64_t(b'AABBCCDD')
+            >>> v[1:3]
+            b'AB'
+            >>> v[-100:100]
+            b'AABBCCDD'
+        """
         if isinstance(key, slice):
             start, stop, step = key.indices(self._pv_len)
             if step != 1:
                 raise ValueError('slice step must be 1 to access bytes')
             return bytes(self._pv_view[start:stop])
-        raise ValueError(f"'{_type(key)}' is not supported to access '{_type(self)}'")
+        raise TypeError(f"'{_type(key)}' is not supported to access '{_type(self)}'")
 
     def __setitem__(self, key: slice, value: BytesLike) -> None:
+        """
+        All :class:`PwnValue` instances can be accessed by slice, user can set the
+        underlying memory with given slice and bytes. ``value`` should never be larger
+        than the underlying memory view. If ``value`` is smaller than the memory view,
+        the rest part is filled with ``b'\\x00'``.
+
+        Raises:
+            ValueError: The slice step is not 1, or user-provided bytes is larger
+                        than the underlying memory view.
+            TypeError: ``key`` is not supported.
+
+        Examples:
+            >>> from pwnlib.util.c_primitives.c_scalar import ScalarType
+            >>> buf = bytearray(8)
+            >>> v = ScalarType.int64_t(memoryview(buf))
+            >>> v[1:3] = b'AB'
+            >>> bytes(buf[1:3])
+            b'AB'
+        """
         if isinstance(key, slice):
             start, stop, step = key.indices(self._pv_len)
             if step != 1:
@@ -358,4 +545,4 @@ class PwnValue(metaclass=PwnValueMeta):
                 raise ValueError('Filling bytes larger than sliced memory')
             self._pv_view[start:stop] = data.ljust(stop - start, b'\x00')
             return
-        raise ValueError(f"'{_type(key)}' is not supported to access '{_type(self)}'")
+        raise TypeError(f"'{_type(key)}' is not supported to access '{_type(self)}'")

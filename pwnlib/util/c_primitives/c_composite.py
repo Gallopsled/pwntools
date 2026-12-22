@@ -1,3 +1,27 @@
+r"""
+The base class of composite types in C. Please refer to :class:`CArray`,
+:class:`CStruct` and :class:`CUnion` for details.
+
+Coverage tests:
+    >>> from pwnlib.util.c_primitives import *
+    >>> from pwnlib.util.c_primitives.c_composite import CompositeType
+    >>> struct = mk_anonymous_cstruct([('x', ScalarType.int)])()
+    >>> CompositeType._get_self(struct) is struct
+    True
+    >>> CompositeType.__iter__(struct)
+    Traceback (most recent call last):
+    ...
+    NotImplementedError
+    >>> CompositeType.__reversed__(struct)
+    Traceback (most recent call last):
+    ...
+    NotImplementedError
+    >>> CompositeType.__contains__(struct, 'x')
+    Traceback (most recent call last):
+    ...
+    NotImplementedError
+"""
+
 from collections.abc import Iterator
 from typing import TypeVar
 

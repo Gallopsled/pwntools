@@ -1,4 +1,103 @@
-from collections import OrderedDict
+r"""
+C struct implementation. Please refer to :class:`CStruct` for actual documentation.
+Some edge cases are covered by following doctests.
+
+Coverage tests:
+    Tests for different ABI behaviors in _calc_layout:
+
+    >>> from pwnlib.util.c_primitives import *
+    >>> from pwnlib.context import context
+    >>> u8, u16 = ScalarType.u8, ScalarType.u16
+    >>> fields = [
+    ...     ('tag', u8), ('', u16 @ 0), ('', u16 @ 3),
+    ...     ('a', u16 @ 14), ('b', u16 @ 2), ('', ScalarType.u64 @ 0),
+    ...     ('c', u8), ('x', u16),
+    ... ]
+    >>> Packed = mk_anonymous_cstruct(fields, packed=True)
+    >>> def layout(T):
+    ...     obj = T()
+    ...     return len(obj), T._get_layout(obj._pv_ctx).align, obj.offsetof('a'), obj.offsetof('x')
+    >>> with context.local(os='linux', arch='aarch64'):
+    ...     layout(Packed)
+    (16, 8, 2, 9)
+    >>> with context.local(os='darwin', arch='arm'):
+    ...     layout(Packed)
+    (12, 4, 4, 9)
+    >>> with context.local(os='darwin', arch='aarch64'):
+    ...     layout(Packed)
+    (11, 1, 2, 9)
+    >>> with context.local(os='windows', arch='amd64'):
+    ...     layout(mk_anonymous_cstruct(fields))
+    (16, 8, 4, 10)
+    >>> with context.local(os='linux', arch='amd64'):
+    ...     layout(mk_anonymous_cstruct(fields))
+    (12, 2, 4, 10)
+
+    Tests for explicit offsets in _calc_layout:
+
+    >>> Overlay = mk_anonymous_cstruct([
+    ...     ('last', u8, 7, 3), ('low', u8 @ 4, 7, 3), ('', u8), ('data', u8 * 0),
+    ... ])
+    >>> for os, arch in [('linux', 'i386'), ('windows', 'amd64')]:
+    ...     with context.local(os=os, arch=arch):
+    ...         obj = Overlay(b'0123456789')
+    ...         obj.low = 1
+    ...         print(obj.offsetof('low'), hex(obj.last), bytes(obj.data))
+    3 0x31 b'56789'
+    7 0x31 b'9'
+
+    Tests for __init__, _calc_layout, offsetof and struntil:
+
+    >>> CStruct()
+    Traceback (most recent call last):
+    ...
+    NotImplementedError: CStruct subclass must define _fields_
+    >>> mk_anonymous_cstruct(fields, packed=True, align=2)()
+    Traceback (most recent call last):
+    ...
+    AttributeError: AnonymousCStruct can't be packed with alignment=2
+    >>> mk_anonymous_cstruct([('', u8)])()
+    Traceback (most recent call last):
+    ...
+    ValueError: No addressable member in the struct
+    >>> mk_anonymous_cstruct([('x', None)])()
+    Traceback (most recent call last):
+    ...
+    TypeError: Invalid field descriptor: ('x', None)
+    >>> mk_anonymous_cstruct([('x', ScalarType.float @ 1)])()
+    Traceback (most recent call last):
+    ...
+    ValueError: Only integer type supports bitfield
+    >>> mk_anonymous_cstruct([('x', u8 @ 9)])()
+    Traceback (most recent call last):
+    ...
+    ValueError: Field 'x' takes bits more than it can hold (9 bits)
+    >>> mk_anonymous_cstruct([('x', u8 @ -1)])()
+    Traceback (most recent call last):
+    ...
+    ValueError: Field 'x' takes bits more than it can hold (-1 bits)
+    >>> mk_anonymous_cstruct([('x', u8 @ 0)])()
+    Traceback (most recent call last):
+    ...
+    ValueError: Only anonymous field ('') with bitlen == 0 is allowed to place a new field
+    >>> obj.last = 1.0
+    Traceback (most recent call last):
+    ...
+    ValueError: Can't set AnonymousCStruct.last with float
+    >>> obj.missing
+    Traceback (most recent call last):
+    ...
+    AttributeError: 'AnonymousCStruct' object has no attribute 'missing'
+    >>> obj.offsetof('')
+    Traceback (most recent call last):
+    ...
+    ValueError: '' is not exist in 'AnonymousCStruct'
+    >>> obj.struntil('')
+    Traceback (most recent call last):
+    ...
+    ValueError: '' is not exist in 'AnonymousCStruct'
+"""
+
 from collections.abc import Iterator
 from io import TextIOBase
 from typing import Any, TypeAlias, overload
@@ -29,6 +128,22 @@ class CStruct(CompositeType):
     ``file['_flags']``. To get bytes representation of flags, write ``file[:4]``.
     See examples below.
 
+    .. tip::
+        Bitfields are supported in field definitions, though it's a bit different from
+        :mod:`ctypes`. Only integers are allowed to define bitfields, including
+        :class:`CInt`, :class:`CEnum`, :class:`CFlag` and their subclasses. The basic
+        form to specify how many bits a field takes is replace ``type`` with a tuple
+        (``(type, bitlen)``). We support another form via the syntactic sugar we
+        implemented: ``type @ bitlen``. See examples below.
+
+    .. note::
+        When constructing packed bitfield on sysv platform, since bits are aggressively
+        compressed, their container type may differ when creating instance, leading
+        to unexpected output. These bitfields crossing their declared type's storage
+        units will be initialized as an unaligned type
+        (:attr:`c_scalar.UNALIGNED_TYPES`), discarding some customized attributes,
+        e.g., ``_print_to_stream``.
+
     Layout dirty hacks:
         :py:meth:`CStruct._calc_layout` is ported from clang's
         ``ItaniumRecordLayoutBuilder`` and ``MicrosoftRecordLayoutBuilder``,
@@ -45,7 +160,7 @@ class CStruct(CompositeType):
             bitfields do not on x86, but **do on ARM/AArch64 Linux**.
           * Zero-width bitfields move the next member to their declared type's
             boundary. On x86 this does not raise the struct alignment; **on
-            ARM/AArch64 Linux it does**.
+            ARM/AArch64 Linux it does**, even in a packed struct.
           * ``packed`` bitfields are **byte-addressed**: they may cross the declared
             type's storage unit, and their view span may differ from
             ``sizeof(type)``.
@@ -86,8 +201,6 @@ class CStruct(CompositeType):
             modelled yet. File an issue if you DO need it.
           * Empty structs and structs with only anonymous members are currently
             rejected because it's basically meaningless.
-          * MSVC /Zp default: 8 on x86/ARM/ARM64, 16 on x64/ARM64EC:
-            https://learn.microsoft.com/en-us/cpp/build/reference/zp-struct-member-alignment
 
         refs:
           * Itanium ``LayoutBitField``:
@@ -116,33 +229,131 @@ class CStruct(CompositeType):
             https://github.com/llvm/llvm-project/blob/llvmorg-21.1.0/clang/lib/Basic/Targets/AArch64.cpp#L1791
 
     Arguments:
-        view: Pass an existing memory view so that variables will be placed on that
-              region of memory later, or ``None`` to allocate a new region of memory
-              to place variables. Passing ``str`` or ``bytes`` is equivalent to
-              passing the underlying memoryview.
+        view: See :attr:`_pv_view`.
         ctx: The context when initializing structure. Set to ``None`` to capture
              context when initializing.
 
     Examples:
-
-        Implement a basic C string struct with overlapped field:
-
         >>> from pwnlib.util.c_primitives import *
+        >>> from pwnlib.context import context
+        >>> class Note(CStruct):
+        ...     _fields_ = [
+        ...         ('buf', ScalarType.void_p),
+        ...         ('size', ScalarType.size_t),
+        ...     ]
+        ...     # recommends adding type hints to enable LSP auto completion
+        ...     buf: int
+        ...     size: int
+        ...
+        >>> note = Note()
+        >>> note.buf = 0x578e2010
+        >>> note['size'] = b'\x20'
+        >>> note
+        {
+          +0x0 buf = 0x578e2010,
+          +0x4 size = 0x20,
+        }
+        >>> print(note)
+        {0x578e2010, 0x20}
+        >>> note['buf']
+        1468932112
+        >>> note.size
+        32
+        >>> note[2:4]
+        b'\x8eW'
+        >>> note[4:6] = b'\x00\x40'
+        >>> note.offsetof('size')
+        4
+        >>> note.struntil('size')
+        b'\x10 \x8eW'
+        >>> bytes(note)
+        b'\x10 \x8eW\x00@\x00\x00'
+
+        Struct is iterable like a ``dict``.
+
+        >>> list(note)
+        ['buf', 'size']
+        >>> list(reversed(note))
+        ['size', 'buf']
+        >>> 'buf' in note
+        True
+
+        Bitfields are supported in struct. The container type and bits should be
+        wrapped in a tuple.
+
+        >>> class compact(CStruct):
+        ...     _fields_ = [
+        ...         ('a', ScalarType.int @ 6),
+        ...         ('b', ScalarType.int @ 30),
+        ...         ('c', ScalarType.int),
+        ...         ('', (ScalarType.int, 0)),
+        ...         ('d', (ScalarType.int, 16)),
+        ...         ('e', (ScalarType.int, 16)),
+        ...     ]
+        ...
+        >>> context.clear(arch='amd64')
+        >>> pack = compact()
+        >>> pack.a = 35
+        >>> pack.b = 1337
+        >>> pack.c = 0xdeadbeef
+        >>> pack.d = 25565
+        >>> pack.e = 65535
+        >>> print(pack)
+        {-0x1d, 0x539, -0x21524111, 0x63dd, -0x1}
+        >>> bytes(pack)
+        b'#\x00\x00\x009\x05\x00\x00\xef\xbe\xad\xde\xddc\xff\xff'
+
+        :class:`CStruct` is capable of crossing architectures. Architecture is pinned
+        when constructing the instance.
+
+        >>> class sock_filter(CStruct):
+        ...     _fields_ = [
+        ...         ('code', ScalarType.u16),
+        ...         ('jt', ScalarType.u8),
+        ...         ('jf', ScalarType.u8),
+        ...         ('k', ScalarType.u32),
+        ...     ]
+        ...
+        >>> class bpf_insn(CStruct):
+        ...     _fields_ = [
+        ...         ('code', ScalarType.u8),
+        ...         ('dst_reg', (ScalarType.u8, 4)),
+        ...         ('src_reg', (ScalarType.u8, 4)),
+        ...         ('off', ScalarType.i16),
+        ...         ('imm', ScalarType.i32),
+        ...     ]
+        ...
+        >>> context.clear(arch='amd64')
+        >>> amd64_filter = sock_filter(b'\x15\x00\x04\x00\xac\x00\x00\x40')
+        >>> amd64_insn = bpf_insn(b'\xb4\x02\x00\x00\x21\x43\x65\x87')
+        >>> context.clear(arch='mips', endian='big')
+        >>> mips_filter = sock_filter(b'\x00\x15\x04\x00\x40\x00\x00\xac')
+        >>> mips_insn = bpf_insn(b'\xb4\x20\x00\x00\x87\x65\x43\x21')
+        >>> context.clear()
+        >>> all(mips_filter[field] == amd64_filter[field] for field in amd64_filter)
+        True
+        >>> all(mips_insn[field] == amd64_insn[field] for field in amd64_insn)
+        True
+
+        Though we try to emulate compiler behaviors correctly, some details may still
+        be wrong, you can add both 32-bit offset and 64-bit offset to field descriptor
+        to force field offsets. User can implement overlapped field with this method.
+        Down below ``flag`` is overlapped with ``size``.
+
+        >>> context.clear(arch='amd64')
         >>> class CString(CStruct):
         ...     _fields_ = [
         ...         ('size', ScalarType.uint),
         ...         ('flag', ScalarType.char, 3, 3),
         ...         ('string', ScalarType.void_p),
         ...     ]
-        ...     # recommends adding type hints to enable LSP auto completion
         ...     size: int
         ...     flag: int
         ...     string: int
         ...
-        >>> context.clear(arch='amd64')
         >>> cstr = CString()
         >>> cstr.size = 0x12345678
-        >>> cstr.flag
+        >>> cstr.flag  # the byte at offset 3
         18
         >>> cstr.string = 0x7f9843040440
         >>> cstr
@@ -151,109 +362,7 @@ class CStruct(CompositeType):
           +0x3 flag = 0x12 '\x12',
           +0x8 string = 0x7f9843040440,
         }
-        >>> bytes(cstr)
-        b'xV4\x12\x00\x00\x00\x00@\x04\x04C\x98\x7f\x00\x00'
-        >>> len(cstr)
-        16
-        >>> print(cstr)
-        {0x12345678, '\x12', 0x7f9843040440}
-        >>> cstr2 = CString(memoryview(b'xV4\x12\x00\x00\x00\x00@\x04\x04C\x98\x7f\x00\x00'))
-        >>> cstr == cstr2
-        True
-        >>> cstr == b'xV4\x12\x00\x00\x00\x00@\x04\x04C\x98\x7f\x00\x00'
-        True
-        >>> cstr['flag'] = b'\xab'
-        >>> cstr[3:4]
-        b'\xab'
-        >>> hex(cstr['size'])
-        '0xab345678'
-        >>> cstr.struntil('string')
-        b'xV4\xab\x00\x00\x00\x00'
-        >>> cstr.str
-        Traceback (most recent call last):
-        ...
-        AttributeError: 'CString' object has no attribute 'str'
-        >>> cstr['str']
-        Traceback (most recent call last):
-        ...
-        AttributeError: 'CString' object has no attribute 'str'
-        >>> cstr.offsetof('flag')
-        3
-        >>> cstr.offsetof('length')
-        Traceback (most recent call last):
-        ...
-        ValueError: 'length' is not exist in 'CString'
-
-        Bitfield is also supported. Bitfield implementation has some known caveats,
-        please refer to :py:attr:`pwnlib.util.c_primitives.CStruct._fields_`.
-
-        >>> class StructA(CStruct):
-        ...     _fields_ = [
-        ...         ('f1', (ScalarType.int, 3)),
-        ...         ('f2', (ScalarType.int, 5)),
-        ...         ('f3', (ScalarType.int, 24), 4, 4),
-        ...         ('f4', ScalarType.char, 7, 7),
-        ...         ('f5', (ScalarType.uint, 20)),
-        ...         ('f6', ScalarType.byte),
-        ...         ('f7', (ScalarType.uint, 10)),
-        ...     ]
-        ...
-        >>> class StructB(CStruct):
-        ...     _fields_ = [
-        ...         ('fa', (ScalarType.int, 25)),
-        ...         ('fb', (ScalarType.ulonglong, 32)),
-        ...         ('fc', (ScalarType.ulonglong, 48)),
-        ...     ]
-        ...
-        >>> a = StructA()
-        >>> a.offsetof('f1') == a.offsetof('f2') == 0
-        True
-        >>> a.f1 = 3
-        >>> a.f2 = 3
-        >>> a[4:8] = b'\xab\xcd\xef\x89'
-        >>> hex(a.f3)
-        '0xefcdab'
-        >>> hex(a.f4)
-        '0x89'
-        >>> a[:4]
-        b'\x1b\x00\x00\x00'
-        >>> a.offsetof('f5')
-        8
-        >>> b = StructB()
-        >>> len(b)
-        16
-        >>> b.fa = -1
-        >>> b.fb = 0x10101010
-        >>> hex(b.fa)
-        '0x1ffffff'
-        >>> hex(b.fb)
-        '0x10101010'
-        >>> b.fb = b''
-        >>> b[:8]
-        b'\x00\x00\x00\x00\x00\x00\x00\x00'
-        >>> b.offsetof('fa') == b.offsetof('fb') == 0 and b.offsetof('fc') == 8
-        True
-        >>> mk_anonymous_cstruct([('x', (ScalarType.uchar, 9))])()
-        Traceback (most recent call last):
-        ...
-        ValueError: Field 'x' takes bits more than it can hold (9 bits)
-        >>> mk_anonymous_cstruct([('x', (mk_anonymous_carray(ScalarType.int, 1), 1))])()
-        Traceback (most recent call last):
-        ...
-        ValueError: Only integer type supports bitfield
-        >>> mk_anonymous_cstruct([('x', (ScalarType.uchar, 0))])()
-        Traceback (most recent call last):
-        ...
-        ValueError: Only anonymous field ('') with bitlen == 0 is allowed to place a new field
-        >>> mk_anonymous_cstruct([('', (ScalarType.uchar, 0))])()
-        Traceback (most recent call last):
-        ...
-        ValueError: No effective field in the struct
-        >>> bad_value = mk_anonymous_cstruct([('x', (ScalarType.uchar, 3))])()
-        >>> bad_value.x = 8
-        Traceback (most recent call last):
-        ...
-        ValueError: value=8 is out of [0, 7]
+        >>> context.clear()
     """
 
     _fields_: list[tuple[str, BitFieldType] | tuple[str, BitFieldType, int, int]]
@@ -737,40 +846,17 @@ def mk_anonymous_cstruct(
 
     Examples:
         >>> from pwnlib.util.c_primitives import *
-        >>> xchar = mk_anonymous_cstruct([('x', ScalarType.char)], align=4)
-        >>> packed_dchar = mk_anonymous_cstruct([
-        ...     ('y', ScalarType.char),
-        ...     ('z', xchar),
-        ... ], packed=True)
-        >>> dchar = mk_anonymous_cstruct([
-        ...     ('y', ScalarType.char),
-        ...     ('z', xchar),
-        ... ], packed=False)
-        >>> qchar1 = mk_anonymous_cstruct([
-        ...     ('u', ScalarType.char),
-        ...     ('v', ScalarType.char),
-        ...     ('w', packed_dchar)
-        ... ])
-        >>> qchar2 = mk_anonymous_cstruct([
-        ...     ('u', ScalarType.char),
-        ...     ('v', ScalarType.char),
-        ...     ('w', dchar)
-        ... ])
-        >>> len(qchar1()), qchar1().offsetof('w'), qchar1().w.offsetof('z')
-        (7, 2, 1)
-        >>> len(qchar2()), qchar2().offsetof('w'), qchar2().w.offsetof('z')
-        (12, 4, 4)
-        >>> qchar2()
+        >>> Point = mk_anonymous_cstruct([('x', ScalarType.int), ('y', ScalarType.int)])
+        >>> Point()
         {
-          +0x0 u = 0x0 '\x00',
-          +0x1 v = 0x0 '\x00',
-          +0x4 w = {
-            +0x0 y = 0x0 '\x00',
-            +0x4 z = {
-              +0x0 x = 0x0 '\x00',
-            },
-          },
+          +0x0 x = 0x0,
+          +0x4 y = 0x0,
         }
+        >>> packed = mk_anonymous_cstruct([('x', ScalarType.int), ('y', ScalarType.int)], packed=True)
+        >>> len(packed())
+        8
+        >>> len(mk_anonymous_cstruct([('x', ScalarType.int)], align=8)())
+        8
     """
     members: dict[str, Any] = {'_fields_': fields}
     if packed:

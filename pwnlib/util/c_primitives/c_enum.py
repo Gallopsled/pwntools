@@ -1,4 +1,22 @@
-from enum import Enum, Flag, IntEnum, IntFlag
+"""
+Specialized enum and flag implementation for constructing types. Please refer to
+:class:`CEnum` and :class:`CFlag` for details. Some edge cases are covered by
+following doctests.
+
+Coverage tests:
+    Tests for CEnum.__init__:
+
+    >>> from pwnlib.util.c_primitives import *
+    >>> class Broken(CEnum):
+    ...     _size_type_ = ScalarType.uint
+    ...
+    >>> Broken()
+    Traceback (most recent call last):
+    ...
+    NotImplementedError: CEnum subclass must define _size_type_ and enum members
+"""
+
+from enum import Enum, EnumMeta, Flag, IntEnum, IntFlag
 from io import TextIOBase
 from typing import Any, Generic, TypeVar, overload
 
@@ -9,7 +27,6 @@ from pwnlib.util.c_primitives.helpers import (
     BytesLike,
     Layout,
     OSFingerprint,
-    PwnType,
     _type,
 )
 from pwnlib.util.packing import pack, unpack
@@ -21,8 +38,9 @@ CEnumT = TypeVar('CEnumT', bound='CEnum')
 class CEnum(PwnValue):
     r"""
     Base type of a C enum. This can be used to beautify struct output.
-    Enum members should be defined inline inside the :class:`CEnum` subclass
-    body.
+    If the integer unpacked from memory view does match an enum, the enum will
+    be printed, or else only the hex number is printed. Enum members should be
+    defined inline inside the :class:`CEnum` subclass body.
 
     Set :py:attr:`CEnum._size_type_` to a subclass of :class:`CInt` to indicate the
     amount of bytes the enum actually takes. For normal enums, it should be ``int``,
@@ -31,37 +49,51 @@ class CEnum(PwnValue):
     examples below.
 
     Arguments:
-        view: Pass an existing memory view so that variables will be placed on that
-              region of memory later, or ``None`` to allocate a new region of memory
-              to place variables. Passing ``str`` or ``bytes`` is equivalent to
-              passing the underlying memoryview.
+        view: See :attr:`_pv_view`.
         ctx: The context when initializing structure. Set to ``None`` to capture
              context when initializing.
 
     Examples:
         >>> from pwnlib.util.c_primitives import *
-        >>> from enum import IntEnum
-        >>> class XEnum(IntEnum):
-        ...     X1 = 1
-        ...     X2 = 2
+        >>> class Ops(CEnum):
+        ...     _size_type_ = ScalarType.uint8_t
+        ...     MOV = 0
+        ...     ADD = 1
+        ...     SUB = 2
+        ...     MUL = 3
+        ...     DIV = 4
+        ...     MOD = 5
+        ...     OR = 6
+        ...     AND = 7
+        ...     NOT = 8
+        ...     XOR = 9
+        ...     NEG = 10
+        ...     JMP = 11
+        ...     CALL = 12
         ...
-        >>> class X(CEnum):
-        ...     _size_type_ = ScalarType.int
-        ...     _disp_type_ = XEnum
-        ...
-        >>> Xarr = mk_anonymous_carray(X, 1)
-        >>> e = Xarr()
-        >>> e[0] = 1
-        >>> e[0]
-        1
-        >>> print(e[0])
-        1
-        >>> e[0] = 233
-        >>> e[0]
-        233
-        >>> e[:1] = b'\x02'
-        >>> e[0] == 2 and e[0] == X(b'\x02\x00\x00\x00')
+        >>> Ops(b'\x01') == Ops.ADD
         True
+        >>> class insn(CStruct):
+        ...     _fields_ = [
+        ...         ('op', Ops),
+        ...         ('r1', (ScalarType.uint8_t, 4)),
+        ...         ('r2', (ScalarType.uint8_t, 4)),
+        ...         ('imm', ScalarType.uint16_t),
+        ...     ]
+        >>> print(insn(b'\xaa\x43\x00\x00'))
+        {0xaa, 0x3, 0x4, 0x0}
+        >>> instruction = insn()
+        >>> instruction.op = Ops.CALL
+        >>> instruction.imm = 0x1337
+        >>> bytes(instruction)
+        b'\x0c\x007\x13'
+        >>> instruction
+        {
+          +0x0 op = 0xc <Ops.CALL: 12>,
+          +0x1 r1 = 0x0,
+          +0x1 r2 = 0x0,
+          +0x2 imm = 0x1337,
+        }
     """
 
     _size_type_: type[CInt]
@@ -152,8 +184,9 @@ class CEnum(PwnValue):
 class CFlag(CEnum):
     """
     Base type of a C flag. This can be used to beautify struct output.
-    Flag members should be defined inline inside the :class:`CFlag` subclass
-    body.
+    If the integer unpacked from memory view does match some flags, the flags will
+    be printed, or else only the hex number is printed. Flag members should
+    be defined inline inside the :class:`CFlag` subclass body.
 
     Set :py:attr:`CFlag._size_type_` to a subclass of :class:`CInt` to indicate the
     amount of bytes the flag actually takes. When defining enum in :class:`CStruct`,
@@ -161,29 +194,56 @@ class CFlag(CEnum):
 
     Examples:
         >>> from pwnlib.util.c_primitives import *
-        >>> from enum import IntFlag
-        >>> class XFlag(IntFlag):
-        ...     X1 = 1
-        ...     X2 = 2
+        >>> from pwnlib.context import context
+        >>> class MapFlag(CFlag):
+        ...     _size_type_ = ScalarType.int16_t
+        ...     FILE = 0
+        ...     SHARED = 1
+        ...     PRIVATE = 2
+        ...     DROPPABLE = 8
+        ...     FIXED = 0x10
+        ...     ANON = 0x20
+        ...     _32BIT = 0x40
+        ...     ABOVE4G = 0x80
+        ...     GROWSDOWN = 0x100
+        ...     DENYWRITE = 0x800
         ...
-        >>> class X(CFlag):
-        ...     _size_type_ = ScalarType.int
-        ...     _disp_type_ = XFlag
+        >>> class ProtFlag(CFlag):
+        ...     _size_type_ = ScalarType.int16_t
+        ...     NONE = 0
+        ...     READ = 1
+        ...     WRITE = 2
+        ...     EXEC = 4
         ...
-        >>> Xarr = mk_anonymous_carray(X, 1)
-        >>> f = Xarr()
-        >>> f[0] = 1
-        >>> f[0]
-        1
-        >>> f[0] = XFlag.X2
-        >>> print(f[0])
-        2
-        >>> int(f[0])
-        2
-        >>> f[0] == 2
-        True
-        >>> f[:1].hex()
-        '02'
+        >>> class MMapRequest(CStruct):
+        ...     _fields_ = [
+        ...         ('addr', ScalarType.void_p),
+        ...         ('length', ScalarType.size_t),
+        ...         ('prot', (ProtFlag, 3)),
+        ...         ('flags', (MapFlag, 12)),
+        ...         ('fd', ScalarType.int),
+        ...         ('offset', ScalarType.long),
+        ...     ]
+        ...
+        >>> context.clear(arch='amd64')
+        >>> req = MMapRequest()
+        >>> req.length = 0x1000
+        >>> req.fd = -1
+        >>> req.offset = 0
+        >>> req.prot = ProtFlag.READ | ProtFlag.WRITE
+        >>> req.flags = MapFlag.ANON | MapFlag.PRIVATE | MapFlag.DENYWRITE
+        >>> req
+        {
+          +0x0  addr = 0x0,
+          +0x8  length = 0x1000,
+          +0x10 prot = 0x3 <ProtFlag.READ|WRITE: 3>,
+          +0x10 flags = 0x822 <MapFlag.PRIVATE|ANON|DENYWRITE: 2082>,
+          +0x14 fd = -0x1,
+          +0x18 offset = 0x0,
+        }
+        >>> print(req)
+        {0x0, 0x1000, 0x3 <ProtFlag.READ|WRITE>, 0x822 <MapFlag.PRIVATE|ANON|DENYWRITE>, -0x1, 0x0}
+        >>> context.clear()
     """
 
     _enum_base_ = IntFlag
