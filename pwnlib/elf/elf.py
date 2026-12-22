@@ -1087,6 +1087,12 @@ class ELF(ELFFile):
         ...     assert '__stack_chk_fail' in test.got, test
         ...     if test.arch != 'ppc':
         ...         assert '__stack_chk_fail' in test.plt, test
+        >>> cfp64 = ELF(os.path.join(path, 'test-x64-cfp'))
+        >>> hex(cfp64.plt['__stack_chk_fail'])
+        '0x401070'
+        >>> cfp32 = ELF(os.path.join(path, 'test-x86-cfp'))
+        >>> hex(cfp32.plt['__stack_chk_fail'])
+        '0x8049090'
         """
         if self.statically_linked:
             log.debug("%r is statically linked, skipping GOT/PLT symbols" % self.path)

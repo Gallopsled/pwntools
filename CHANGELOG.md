@@ -211,8 +211,10 @@ The table below shows which release corresponds to each branch, and what date th
 
 ## 4.15.2
 
+- [#2837][2837] fix(elf): PLT addresses point to `endbr64`/`endbr32`, not to the jump after it
 - [#2823][2823] fix(safeeval): allow `EXTENDED_ARG` opcode when evaluating large constants
 
+[2837]: https://github.com/Gallopsled/pwntools/pull/2837
 [2823]: https://github.com/Gallopsled/pwntools/pull/2823
 
 ## 4.15.1 (`stable`)
