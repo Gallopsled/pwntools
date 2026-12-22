@@ -37,6 +37,11 @@ def emulate_plt_instructions(elf, got, address, data, targets):
 
     uc, ctx = prepare_unicorn_and_context(elf, got, address, data)
 
+    endbr = {
+        'amd64': b'\xf3\x0f\x1e\xfa',
+        'i386': b'\xf3\x0f\x1e\xfb',
+    }.get(elf.arch)
+
     # Brute force addresses, assume that PLT entry points are at 4-byte aligned
     # Do not emulate more than a handful of instructions.
     for i, pc in enumerate(range(address, address + len(data), 4)):
@@ -48,6 +53,9 @@ def emulate_plt_instructions(elf, got, address, data, targets):
         target = emulate_plt_instructions_inner(uc, elf, got, pc, data[i*4:])
 
         if target in targets:
+            # The entry point is the endbr instruction, not the jump after it.
+            if rv.get(pc - 4) == target and data[(i - 1) * 4:i * 4] == endbr:
+                continue
             log.debug("%#x -> %#x", pc, target)
             rv[pc] = target
 
