@@ -43,7 +43,7 @@ Coverage tests:
     ...     with context.local(os=os, arch=arch):
     ...         obj = Overlay(b'0123456789')
     ...         obj.low = 1
-    ...         print(obj.offsetof('low'), hex(obj.last), bytes(obj.data))
+    ...         print(obj.offsetof('low'), hex(obj.last), repr(bytes(obj.data)))
     3 0x31 b'56789'
     7 0x31 b'9'
 

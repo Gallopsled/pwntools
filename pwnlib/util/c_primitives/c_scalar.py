@@ -18,7 +18,7 @@ Coverage tests:
     >>> with context.local(arch='mips', endian='big'):
     ...     big_endian = CDouble()
     ...     big_endian._copy_from(1.5)
-    ...     print(bytes(big_endian))
+    ...     bytes(big_endian)
     b'?\xf8\x00\x00\x00\x00\x00\x00'
 
     Tests for Windows/Apple ``long``, ``long long``, ``void *``, ``double``
