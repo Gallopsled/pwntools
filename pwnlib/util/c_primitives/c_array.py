@@ -186,6 +186,10 @@ class CArray(CompositeType, Generic[CArrayItemT]):
         self._int_size = layout.size
         step = _align_up(layout.size, layout.align)
         if self._pv_variable:
+            if step == 0:
+                self_name = _type(self)
+                elem_name = _type(type(self)._type_)
+                raise TypeError(f"Variable {self_name} can't hold variable {elem_name}")
             self._int_count = self._pv_len // step
         else:
             self._int_count = self._count_
