@@ -104,8 +104,8 @@ class PwnValue:
         self._pv_ctx = PwnValue._get_fingerprint(ctx)
         layout = type(self)._get_layout(self._pv_ctx)
         self._pv_len = layout.size
-        if self._pv_len == 0 and (view is None or len(view) == 0):
-            raise BufferError(f'The len of {_type(self)} is 0, view must not be empty')
+        if self._pv_len == 0 and view is None:
+            raise BufferError(f'The len of {_type(self)} is 0, view must not be None')
         if view is None:
             self._pv_buf = bytearray(self._pv_len)
             self._pv_view = memoryview(self._pv_buf)
