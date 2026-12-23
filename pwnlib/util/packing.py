@@ -783,6 +783,24 @@ def make_unpacker(word_size: Literal["all"] | int | None = None, endianness: str
     else:
         return lambda number: unpack(number, word_size, endianness, sign)
 
+
+def _filler_pad(filler, count: int) -> bytes:
+    """Pull `count` bytes from `filler` and pack them like repeated ``p8()`` calls.
+
+    The default filler yields plain ints in ``range(256)``, which can be packed
+    in bulk with ``bytes()``, avoiding one ``p8()`` call (and its context setup)
+    per byte.  Any other element, or a signed context where ``p8()`` uses a
+    different range, falls back to packing one byte at a time, so the result and
+    the raised exceptions are unchanged.
+    """
+    if count <= 0:
+        return b''
+    vals = [next(filler) for _ in range(count)]
+    if not context.signed and all(type(v) is int and 0 <= v <= 255 for v in vals):
+        return bytes(vals)
+    return b''.join(p8(v) for v in vals)
+
+
 def _fit(pieces, preprocessor, packer, filler, stacklevel: int = 1):
 
     # Pulls bytes from `filler` and adds them to `pad` until it ends in `key`.
@@ -833,8 +851,8 @@ def _fit(pieces, preprocessor, packer, filler, stacklevel: int = 1):
             raise ValueError("flat(): data at offset %d overlaps with previous data which ends at offset %d" % (k, len(out)))
 
         # Fill up to offset
-        while len(out) < k:
-            out += p8(next(filler))
+        if len(out) < k:
+            out += _filler_pad(filler, k - len(out))
 
         # Recursively flatten data
         out += _flat([v], preprocessor, packer, filler, stacklevel + 1)
@@ -850,8 +868,8 @@ def _fit(pieces, preprocessor, packer, filler, stacklevel: int = 1):
                 raise ValueError("flat(): data at offset %d overlaps with previous data which ends at offset %d" % (k, len(out)))
 
             # Fill up to offset
-            while len(out_negative) < k:
-                out_negative += p8(next(filler))
+            if len(out_negative) < k:
+                out_negative += _filler_pad(filler, k - len(out_negative))
 
             # Recursively flatten data
             out_negative += _flat([v], preprocessor, packer, filler, stacklevel + 1)
@@ -1041,6 +1059,30 @@ def flat(*args: Any, **kwargs: Any) -> bytes:
 
         >>> flat({-4: b'x', -1: b'A', 0: b'0', 4: b'y'})
         b'xaaA0aaay'
+
+        Gaps and padding to ``length`` are filled from ``filler``, whatever it
+        yields:
+
+        >>> flat({0: b'A', 8: b'B'}, length = 12)
+        b'AaaabaaaBaaa'
+        >>> fit({0: b'HDR', 10: b'END'}, filler = b'.')
+        b'HDR.......END'
+        >>> flat(b'Q', filler = [0x41, 0x42], length = 6)
+        b'QBABAB'
+        >>> flat({3: b'!'}, filler = b'xyz', length = 8)
+        b'xyz!yzxy'
+        >>> flat({3: b'!'}, filler = bytearray(b'xyz'), length = 8)
+        b'xyz!yzxy'
+        >>> flat({2: b'!'}, filler = iter(b'pq'), length = 7)
+        b'pq!qpqp'
+        >>> flat({-6: b'N', -1: b'M', 2: b'P'})
+        b'NbaaaMaaP'
+
+        With ``signed = True``, ``p8()`` accepts values from -128 to 127:
+
+        >>> with context.local(signed = True):
+        ...     flat(b'A', filler = [-1, 127], length = 5)
+        b'A\x7f\xff\x7f\xff'
     """
     # HACK: To avoid circular imports we need to delay the import of `cyclic`
     from pwnlib.util import cyclic
@@ -1062,7 +1104,12 @@ def flat(*args: Any, **kwargs: Any) -> bytes:
     if length:
         if len(out) > length:
             raise ValueError("flat(): Arguments does not fit within `length` (= %d) bytes" % length)
-        out += b''.join(p8(next(filler)) for _ in range(length - len(out)))
+        try:
+            out += _filler_pad(filler, length - len(out))
+        except StopIteration as e:
+            # The original generator expression turned an exhausted filler into
+            # RuntimeError (PEP 479); keep that behaviour.
+            raise RuntimeError("generator raised StopIteration") from e
 
     return out
 
