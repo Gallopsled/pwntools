@@ -328,6 +328,39 @@ def b64d(s: str | BytesLike) -> bytes:
     return base64.b64decode(s)
 
 # misc binary functions
+def _xor_bytes(args: tuple[bytes | bytearray, ...], cut: Any) -> bytes:
+    """xor() implementation for arguments that are all bytes or bytearrays."""
+    strs = [s for s in args if s]
+
+    if strs == []:
+        return b''
+
+    if isinstance(cut, int):
+        length = cut
+    elif cut == 'left':
+        length = len(strs[0])
+    elif cut == 'right':
+        length = len(strs[-1])
+    elif cut == 'min':
+        length = min(len(s) for s in strs)
+    elif cut == 'max':
+        length = max(len(s) for s in strs)
+    else:
+        raise ValueError("Not a valid argument for 'cut'")
+
+    if length <= 0:
+        return b''
+
+    result = 0
+    for s in strs:
+        if len(s) < length:
+            q, r = divmod(length, len(s))
+            s = s * q + s[:r]
+        result ^= int.from_bytes(s[:length], 'little')
+
+    return result.to_bytes(length, 'little')
+
+
 def xor(*args: Any, **kwargs: Any) -> bytes:
     """xor(*args, cut = 'max') -> str
 
@@ -351,6 +384,24 @@ def xor(*args: Any, **kwargs: Any) -> bytes:
        Traceback (most recent call last):
          ...
        TypeError: xor() got an unexpected keyword argument 'other'
+
+       Bytes and bytearrays are xor'ed directly, with the same result as any
+       other argument type:
+
+       >>> xor(b'hello', b'world')
+       b'\\x1f\\n\\x1e\\x00\\x0b'
+       >>> xor(b'Attack at dawn', b'key')
+       b'*\\x11\\r\\n\\x06\\x12K\\x04\\rK\\x01\\x18\\x1c\\x0b'
+       >>> xor(bytearray(b'abc'), b'\x01', cut='min')
+       b'`'
+       >>> xor(b'abc', b'defg', b'\x01', cut='left')
+       b'\\x04\\x06\\x04'
+       >>> xor(b'', bytearray(b'xy'))
+       b'xy'
+       >>> xor(b'abcd', b'xy', cut=7)
+       b'\\x19\\x1b\\x1b\\x1d\\x19\\x1b\\x1b'
+       >>> xor(b'abcdef', b'xy', cut='right')
+       b'\\x19\\x1b'
     """
 
     cut = kwargs.pop('cut', 'max')
@@ -360,6 +411,11 @@ def xor(*args: Any, **kwargs: Any) -> bytes:
 
     if len(args) == 0:
         raise ValueError("Must have something to xor")
+
+    # Fast path: bytes and bytearrays are already flat, so they can be xor'ed
+    # as big integers instead of flattening them and looping over each byte.
+    if all(type(s) in (bytes, bytearray) for s in args):
+        return _xor_bytes(args, cut)
 
     strs = [packing.flat(s, word_size = 8, sign = False, endianness = 'little') for s in args]
     strs = [bytearray(s) for s in strs if s]
