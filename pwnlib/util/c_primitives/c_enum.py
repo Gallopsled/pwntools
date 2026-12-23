@@ -132,9 +132,6 @@ class CEnum(PwnValue):
         ctx: OSFingerprint | None = None,
         bitfield: BitField | None = None,
     ) -> None:
-        if not hasattr(self, '_size_type_') or not hasattr(self, '_enum_type_'):
-            msg = 'CEnum subclass must define _size_type_ and enum members'
-            raise NotImplementedError(msg)
         super().__init__(view, ctx)
         self._pv_integer = self._size_type_(self._pv_view, ctx, bitfield)
 
@@ -147,6 +144,9 @@ class CEnum(PwnValue):
 
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
+        if not hasattr(cls, '_size_type_') or not hasattr(cls, '_enum_type_'):
+            msg = 'CEnum subclass must define _size_type_ and enum members'
+            raise NotImplementedError(msg)
         layout = cls._size_type_._get_layout(ctx)
         return Layout(layout.size, layout.align)
 

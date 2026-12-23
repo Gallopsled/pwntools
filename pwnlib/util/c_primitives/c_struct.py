@@ -428,8 +428,6 @@ class CStruct(CompositeType):
         view: BytesLike | memoryview | None = None,
         ctx: OSFingerprint | None = None,
     ) -> None:
-        if not hasattr(self, '_fields_'):
-            raise NotImplementedError('CStruct subclass must define _fields_')
         self.__dict__['_pv_initialized'] = False
         # _align_ is non-inheritable; see PwnValue._align_.
         if self._packed_ and '_align_' in type(self).__dict__ and self._align_ != 1:
@@ -474,6 +472,9 @@ class CStruct(CompositeType):
 
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
+        if not hasattr(cls, '_fields_'):
+            raise NotImplementedError('CStruct subclass must define _fields_')
+
         size = 0
         struct_align = 1
         offsets: dict[str, int] = {}

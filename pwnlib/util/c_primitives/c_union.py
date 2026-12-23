@@ -182,8 +182,6 @@ class CUnion(CompositeType):
         view: BytesLike | memoryview | None = None,
         ctx: OSFingerprint | None = None,
     ) -> None:
-        if not hasattr(self, '_fields_'):
-            raise NotImplementedError('CUnion subclass must define _fields_')
         self.__dict__['_pv_initialized'] = False
         super().__init__(view, ctx)
 
@@ -200,6 +198,8 @@ class CUnion(CompositeType):
 
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
+        if not hasattr(cls, '_fields_'):
+            raise NotImplementedError('CUnion subclass must define _fields_')
         # CUnion does not support bitfields as they are somewhat meaningless
         if len(cls._fields_) == 0 or all(not field[0] for field in cls._fields_):
             raise ValueError('No field in union or all fields are anonymous')

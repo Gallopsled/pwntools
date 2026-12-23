@@ -26,10 +26,7 @@ Coverage tests:
 
     Tests for __init__:
 
-    >>> class Broken(CArray):
-    ...     pass
-    ...
-    >>> Broken()
+    >>> CArray()
     Traceback (most recent call last):
     ...
     NotImplementedError: CArray subclass must define _type_ and _count_
@@ -213,8 +210,6 @@ class CArray(CompositeType, Generic[CArrayItemT]):
         view: BytesLike | memoryview | None = None,
         ctx: OSFingerprint | None = None,
     ) -> None:
-        if not hasattr(self, '_type_') or not hasattr(self, '_count_'):
-            raise NotImplementedError('CArray subclass must define _type_ and _count_')
         super().__init__(view, ctx)
 
         layout = type(self)._type_._get_layout(self._pv_ctx)
@@ -244,6 +239,8 @@ class CArray(CompositeType, Generic[CArrayItemT]):
 
     @classmethod
     def _calc_layout(cls, ctx: OSFingerprint) -> Layout:
+        if not hasattr(cls, '_type_') or not hasattr(cls, '_count_'):
+            raise NotImplementedError('CArray subclass must define _type_ and _count_')
         if '_pv_variable' not in cls.__dict__:
             # _pv_variable is non-inheritable; see PwnValue._pv_variable.
             cls._pv_variable = cls._count_ == 0
