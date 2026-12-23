@@ -212,8 +212,10 @@ The table below shows which release corresponds to each branch, and what date th
 ## 4.15.2
 
 - [#2823][2823] fix(safeeval): allow `EXTENDED_ARG` opcode when evaluating large constants
+- [#2838][2838] fix(cyclic): `cyclic_gen.find()` returns `(-1, -1, -1)` when the value is not in the pattern
 
 [2823]: https://github.com/Gallopsled/pwntools/pull/2823
+[2838]: https://github.com/Gallopsled/pwntools/pull/2838
 
 ## 4.15.1 (`stable`)
 
