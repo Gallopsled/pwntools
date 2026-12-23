@@ -472,17 +472,19 @@ class cyclic_gen(object):
         b'eaaa'
         >>> g.find(b'caaa') # Position 8, which is in chunk 2 at index 0
         (8, 2, 0)
-        >>> g.find(b'XXXX')
-        -1
+        >>> g.find(b'XXXX') # Not in the pattern
+        (-1, -1, -1)
+        >>> g.find(b'faaa') # In the pattern, but not generated yet
+        (-1, -1, -1)
         """
 
         global_index = cyclic_find(subseq, self._alphabet, self._n)
         if global_index == -1:
-            return -1
+            return (-1, -1, -1)
         remaining_index = global_index
         for chunk_idx in range(len(self._chunks)):
             chunk = self._chunks[chunk_idx]
             if remaining_index < chunk:
                 return (global_index, chunk_idx, remaining_index)
             remaining_index -= chunk
-        return -1
+        return (-1, -1, -1)
