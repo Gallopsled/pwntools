@@ -72,6 +72,7 @@ class PwnArray(Protocol[T]):
 
     Don't forget to update this protocol class if you updated :class:`CArray`.
     """
+
     @overload
     def __getitem__(self, key: int) -> T: ...
     @overload
@@ -87,6 +88,19 @@ class PwnArray(Protocol[T]):
     def __contains__(self, item: Any) -> bool: ...
     def __len__(self) -> int: ...
     def __bytes__(self) -> bytes: ...
+    def __eq__(self, value: object, /) -> bool: ...
+    def __flat__(self) -> bytes: ...
+
+    @classmethod
+    def _get_layout(cls, ctx: OSFingerprint) -> Layout: ...
+
+    _pv_variable: bool
+    _pv_buf: bytearray | None
+    _pv_view: memoryview
+    _pv_len: int
+    _pv_ctx: OSFingerprint
+    _pv_components: list[PwnValue]
+
 
 #: The element type of a C array.
 CArrayItemT = TypeVar('CArrayItemT', bound=PwnValue)
@@ -205,6 +219,15 @@ class CArray(CompositeType, Generic[CArrayItemT]):
     """
     _pv_components: list[CArrayItemT]
 
+    @classmethod
+    def _get_count(cls, _ctx: OSFingerprint) -> int:
+        """
+        Some array length may differ from context, for example,
+        ``char [5 * sizeof(long)]``, so subclass may utilize this function to
+        dynamically generate this value. By default it returns ``_count_``.
+        """
+        return cls._count_
+
     def __init__(
         self,
         view: BytesLike | memoryview | None = None,
@@ -222,7 +245,7 @@ class CArray(CompositeType, Generic[CArrayItemT]):
                 raise TypeError(f"Variable {self_name} can't hold variable {elem_name}")
             self._int_count = self._pv_len // step
         else:
-            self._int_count = self._count_
+            self._int_count = type(self)._get_count(self._pv_ctx)
 
         step = max(layout.align, layout.size)
         if '_pv_variable' in self._type_.__dict__ and self._type_._pv_variable:
@@ -243,10 +266,10 @@ class CArray(CompositeType, Generic[CArrayItemT]):
             raise NotImplementedError('CArray subclass must define _type_ and _count_')
         if '_pv_variable' not in cls.__dict__:
             # _pv_variable is non-inheritable; see PwnValue._pv_variable.
-            cls._pv_variable = cls._count_ == 0
+            cls._pv_variable = cls._get_count(ctx) == 0
         elem_layout = cls._type_._get_layout(ctx)
         align = cls._align_ if '_align_' in cls.__dict__ else elem_layout.align
-        size = cls._count_ * _align_up(elem_layout.size, elem_layout.align)
+        size = cls._get_count(ctx) * _align_up(elem_layout.size, elem_layout.align)
         return Layout(size, align)
 
     @overload
