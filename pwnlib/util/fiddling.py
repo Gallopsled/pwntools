@@ -3,6 +3,7 @@ import binascii
 import random
 import re
 import os
+import sys
 import string
 
 from io import BytesIO
@@ -130,6 +131,71 @@ def urldecode(s: str, ignore_invalid: bool = False) -> str:
                 raise ValueError("Invalid input to urldecode")
     return res
 
+
+def _bits_table(endian: str, zero: Any, one: Any) -> list[Any]:
+    table = []
+    for b in range(256):
+        byte = [one if (b >> i) & 1 else zero for i in range(8)]
+        table.append(byte if endian == 'little' else byte[::-1])
+    return table
+
+
+# Precomputed tables for the default ``zero``/``one`` values of bits() and bits_str()
+_BITS_TABLES: dict[tuple[str, Any, Any], list[Any]] = {
+    (endian, zero, one): _bits_table(endian, zero, one)
+    for endian in ('big', 'little')
+    for zero, one in ((0, 1), ('0', '1'))
+}
+
+
+def _bits_lookup(s: bytes, endian: str, zero: Any, one: Any) -> list[Any] | None:
+    """Returns a 256-entry table mapping each byte to its 8 bit values, or None
+    if the original per-bit loop should be used instead (custom ``zero``/``one``
+    values on short inputs, where building a table would not pay off).
+    """
+    # ``False == 0`` and ``True == 1``, so the types are checked as well
+    if (type(zero) is int and type(one) is int and zero == 0 and one == 1) \
+            or (type(zero) is str and type(one) is str and zero == '0' and one == '1'):
+        return _BITS_TABLES[endian, zero, one]
+    if len(s) < 256:
+        return None
+
+    # Building a table only pays off for inputs that are large enough
+    try:
+        key: Any = (endian, zero, one, type(zero), type(one))
+        hash(key)
+    except TypeError:
+        return _bits_table(endian, zero, one)
+    table = _BITS_TABLES.get(key)
+    if table is None:
+        if len(_BITS_TABLES) > 64:
+            for cached in list(_BITS_TABLES)[4:]:
+                del _BITS_TABLES[cached]
+        table = _BITS_TABLES[key] = _bits_table(endian, zero, one)
+    return table
+
+
+def _bits_from_bytes(s: bytes, little: bool, zero: Any, one: Any) -> list[Any]:
+    out: list[Any] = []
+    table = _bits_lookup(s, 'little' if little else 'big', zero, one)
+    if table is not None:
+        extend = out.extend
+        for b in s:
+            extend(table[b])
+        return out
+
+    for b in bytearray(s):
+        byte = []
+        for _ in range(8):
+            byte.append(one if b & 1 else zero)
+            b >>= 1
+        if little:
+            out += byte
+        else:
+            out += byte[::-1]
+
+    return out
+
 _ZeroT = TypeVar('_ZeroT')
 _OneT = TypeVar('_OneT')
 @overload
@@ -158,6 +224,20 @@ def bits(s: int | bytes, endian: EndianStr = 'big', zero: _ZeroT | int = 0, one:
         17
         >>> bits(0)
         [0, 0, 0, 0, 0, 0, 0, 0]
+        >>> bits(bytes([0x81]))
+        [1, 0, 0, 0, 0, 0, 0, 1]
+        >>> bits(bytes([0x81]), endian = 'little')
+        [1, 0, 0, 0, 0, 0, 0, 1]
+        >>> bits(bytes([0x81]), endian = 'little', zero = '-', one = '+')
+        ['+', '-', '-', '-', '-', '-', '-', '+']
+        >>> bits(b'')
+        []
+        >>> bits(256, endian = 'little')
+        [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]
+        >>> bits(bytes([0x81]), endian = 'middle')
+        Traceback (most recent call last):
+            ...
+        ValueError: bits(): 'endian' must be either 'little' or 'big'
     """
 
     if endian not in ['little', 'big']:
@@ -165,17 +245,9 @@ def bits(s: int | bytes, endian: EndianStr = 'big', zero: _ZeroT | int = 0, one:
     else:
         little = endian == 'little'
 
-    out = []
+    out: list[Any] = []
     if isinstance(s, bytes):
-        for b in bytearray(s):
-            byte = []
-            for _ in range(8):
-                byte.append(one if b & 1 else zero)
-                b >>= 1
-            if little:
-                out += byte
-            else:
-                out += byte[::-1]
+        return _bits_from_bytes(s, little, zero, one)
     elif isinstance(s, int):
         if s < 0:
             s = s & ((1<<context.bits)-1)
@@ -204,6 +276,10 @@ def bits_str(s: int | bytes, endian: EndianStr = 'big', zero: str = '0', one: st
        '0000000111111111'
        >>> bits_str(b"bits_str", endian = "little")
        '0100011010010110001011101100111011111010110011100010111001001110'
+       >>> bits_str(bytes([0xa5]), zero = '-', one = '+')
+       '+-+--+-+'
+       >>> bits_str(b'')
+       ''
     """
     return ''.join(bits(s, endian, zero, one))
 
@@ -227,6 +303,22 @@ def unbits(s: Iterable[int | str | bool], endian: EndianStr = 'big') -> bytes:
        b'\x01'
        >>> unbits(bits(b'hello'), endian = 'little')
        b'\x16\xa666\xf6'
+       >>> unbits('101')
+       b'\xa0'
+       >>> unbits('101', endian = 'little')
+       b'\x05'
+       >>> unbits(['1', 0, True, '0', 1])
+       b'\xa8'
+       >>> unbits(bytes([1, 1, 0, 1]))
+       b'\xd0'
+       >>> unbits('')
+       b''
+       >>> unbits(bits_str(b'pwntools')) == b'pwntools'
+       True
+       >>> unbits('102')
+       Traceback (most recent call last):
+           ...
+       ValueError: unbits(): cannot decode the value '2' into a bit
     """
     if endian == 'little':
         u = lambda s: packing._p8lu(int(s[::-1], 2))
@@ -234,6 +326,10 @@ def unbits(s: Iterable[int | str | bool], endian: EndianStr = 'big') -> bytes:
         u = lambda s: packing._p8lu(int(s, 2))
     else:
         raise ValueError("unbits(): 'endian' must be either 'little' or 'big'")
+
+    fast = _unbits_fast(s, endian)
+    if fast is not None:
+        return fast
 
     out = b''
     cur = b''
@@ -253,6 +349,84 @@ def unbits(s: Iterable[int | str | bool], endian: EndianStr = 'big') -> bytes:
         out += u(cur.ljust(8, b'0'))
 
     return out
+
+
+def _unbits_fast(s: Any, endian: str) -> bytes | None:
+    """Tries to decode sequences of plain bits with ``int(x, 2)``, and returns
+    None if ``s`` should be decoded by the generic loop of :func:`unbits`.
+    """
+    # Turn the bits into a string of '0'/'1' characters, then decode it with
+    # int(x, 2). Anything else (custom bit objects, invalid values, ...) returns
+    # None so that the generic loop raises the expected errors.
+    bitstr = _unbits_bitstr(s)
+
+    if bitstr is not None:
+        bitstr += '0' * (-len(bitstr) % 8)
+        if not bitstr:
+            return b''
+
+        # int() refuses strings longer than sys.get_int_max_str_digits() (3.11+)
+        limit = getattr(sys, 'get_int_max_str_digits', lambda: 0)()
+        step = 4096 if not limit else max(8, min(4096, limit & ~7))
+
+        out = bytearray()
+        for i in range(0, len(bitstr), step):
+            chunk = bitstr[i:i + step]
+            out += int(chunk, 2).to_bytes(len(chunk) // 8, 'big')
+        if endian == 'little':
+            return bytes(out).translate(_UNBITS_REVERSE)
+        return bytes(out)
+    return None
+
+
+def _unbits_bitstr(s: Any) -> str | None:
+    """Converts a sequence of plain bits into a string of '0'/'1' characters, or
+    returns None if ``s`` should be decoded by the generic loop of
+    :func:`unbits` instead.
+
+    Only sequences are inspected here: generic iterables (generators, ...) may
+    be infinite, while the generic loop stops at the first invalid bit.
+    """
+    if isinstance(s, str):
+        if not s.strip('01'):
+            return s
+    elif isinstance(s, (bytes, bytearray)):
+        if not s.translate(None, b'\x00\x01'):
+            return s.translate(_UNBITS_TO_ASCII).decode('ascii')
+    elif isinstance(s, (list, tuple)):
+        return _unbits_seq_bitstr(s)
+    return None
+
+
+def _unbits_seq_bitstr(s: list[Any] | tuple[Any, ...]) -> str | None:
+    """Same as :func:`_unbits_bitstr`, for lists and tuples of bits."""
+    if _plain_bits(s):
+        # ``bytes()`` uses __index__, while the generic loop compares with
+        # 0 and 1, so only plain ints and bools take this path
+        values = bytes(s)
+        if not values.translate(None, b'\x00\x01'):
+            return values.translate(_UNBITS_TO_ASCII).decode('ascii')
+        return None
+    try:
+        joined = ''.join(s)
+    except TypeError:
+        return None
+    if not joined.strip('01'):
+        return joined
+    return None
+
+
+def _plain_bits(s: list[Any] | tuple[Any, ...]) -> bool:
+    """Returns True if every element of ``s`` is a plain int or a bool."""
+    for c in s:
+        if type(c) not in (int, bool):
+            return False
+    return True
+
+
+# Lookup tables used by the fast path of unbits()
+_UNBITS_REVERSE = bytes(int('{:08b}'.format(b)[::-1], 2) for b in range(256))
+_UNBITS_TO_ASCII = b'01' + bytes(254)
 
 
 def bitswap(s: bytes) -> bytes:
