@@ -13,3 +13,13 @@
 
 .. automodule:: pwnlib.gdb
    :members:
+   :exclude-members: Breakpoint, FinishBreakpoint, Gdb,
+                     _execve_script, _gdbserver_args
+
+Python API Classes
+------------------
+
+.. toctree::
+   :maxdepth: 1
+
+   gdb/api
