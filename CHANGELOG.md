@@ -146,6 +146,7 @@ The table below shows which release corresponds to each branch, and what date th
 - [#2807][2807] elf: don't invert the zero-fill range when p_memsz < p_filesz
 - [#2811][2811] Allow aborting ssh.listen_remote() while waiting for a connection
 - [#2797][2797] Add `tube.recvlineafter` shortcut for `recvuntil` + `recvline`
+- [#2842][2842] docs: document the GDB Python API classes on their own page
 
 [2784]: https://github.com/Gallopsled/pwntools/pull/2784
 [2675]: https://github.com/Gallopsled/pwntools/pull/2675
@@ -217,6 +218,7 @@ The table below shows which release corresponds to each branch, and what date th
 [2811]: https://github.com/Gallopsled/pwntools/pull/2811
 [2797]: https://github.com/Gallopsled/pwntools/pull/2797
 [2827]: https://github.com/Gallopsled/pwntools/pull/2827
+[2842]: https://github.com/Gallopsled/pwntools/pull/2842
 
 ## 4.15.1 (`stable`)
 
