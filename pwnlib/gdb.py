@@ -1400,6 +1400,11 @@ def find_module_addresses(binary, ssh=None, ulimit=False):
     """
     Cheat to find modules by using GDB.
 
+    Note:
+        To get the module addresses of a local :class:`.process`, you should use
+        ``process.corefile.mappings`` instead. See :attr:`.process.corefile` and
+        :attr:`.Corefile.mappings`.
+
     We can't use ``/proc/$pid/map`` since some servers forbid it.
     This breaks ``info proc`` in GDB, but ``info sharedlibrary`` still works.
     Additionally, ``info sharedlibrary`` works on FreeBSD, which may not have
