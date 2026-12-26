@@ -100,7 +100,9 @@ def main(args):
             for h in hs.split(','):
                 hl.append(asint(h))
 
-    signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    # Windows has no SIGPIPE
+    if hasattr(signal, 'SIGPIPE'):
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
 
     try:
         for line in hexdump_iter(infile, width, highlight = hl, begin = offset + skip):

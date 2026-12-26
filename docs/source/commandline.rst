@@ -16,5 +16,21 @@ If these tools do not appear to be installed, make sure that you have added ``~/
 
 .. toctree::
 
+.. doctest::
+    :hide:
+
+    ``phd`` must run without ``signal.SIGPIPE``, which Windows does not have.
+
+    >>> import subprocess, sys
+    >>> code = '''
+    ... import signal
+    ... vars(signal).pop('SIGPIPE', None)
+    ... from pwnlib.commandline.main import main
+    ... main()
+    ... '''
+    >>> cmd = [sys.executable, '-c', code, 'phd', '--color=never']
+    >>> subprocess.check_output(cmd, input=b'ABCD').split()[:5]
+    [b'00000000', b'41', b'42', b'43', b'44']
+
 .. autoprogram:: pwnlib.commandline.main:parser
    :prog: pwn
