@@ -20,7 +20,8 @@ If these tools do not appear to be installed, make sure that you have added ``~/
     ... main()
     ... '''
     >>> cmd = [sys.executable, '-c', code, 'phd', '--color=never']
-    >>> subprocess.check_output(cmd, input=b'ABCD').split()[:5]
+    >>> p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    >>> p.communicate(b'ABCD')[0].split()[:5]
     [b'00000000', b'41', b'42', b'43', b'44']
 
 .. autoprogram:: pwnlib.commandline.main:parser
