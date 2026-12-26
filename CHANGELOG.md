@@ -212,8 +212,10 @@ The table below shows which release corresponds to each branch, and what date th
 ## 4.15.2
 
 - [#2823][2823] fix(safeeval): allow `EXTENDED_ARG` opcode when evaluating large constants
+- [#2843][2843] fix(phd): `pwn phd` no longer crashes on Windows, which lacks `SIGPIPE`
 
 [2823]: https://github.com/Gallopsled/pwntools/pull/2823
+[2843]: https://github.com/Gallopsled/pwntools/pull/2843
 
 ## 4.15.1 (`stable`)
 
