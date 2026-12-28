@@ -1100,7 +1100,7 @@ def unlock_bootloader():
             log.error("Bootloader cannot be unlocked: ro.boot.oem_unlock_support=0")
 
         if getprop('sys.oem_unlock_allowed') == '0':
-            log.error("Bootloader cannot be unlocked: Enable OEM Unlock in developer settings first", context.device)
+            log.error("Bootloader cannot be unlocked: Enable OEM Unlock in developer settings first")
 
         AdbClient().reboot_bootloader()
 
