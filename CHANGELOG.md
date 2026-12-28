@@ -212,8 +212,10 @@ The table below shows which release corresponds to each branch, and what date th
 ## 4.15.2
 
 - [#2823][2823] fix(safeeval): allow `EXTENDED_ARG` opcode when evaluating large constants
+- [#2847][2847] fix(adb): raise `PwnlibException` when OEM unlock is off
 
 [2823]: https://github.com/Gallopsled/pwntools/pull/2823
+[2847]: https://github.com/Gallopsled/pwntools/pull/2847
 
 ## 4.15.1 (`stable`)
 
