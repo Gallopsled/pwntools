@@ -362,6 +362,15 @@ class tube(Timeout, Logger):
             >>> t.recvuntil(b'|', drop=True)
             b'Hello'
 
+            >>> # Data received before the timeout is still there afterwards
+            >>> t = tube()
+            >>> chunks = iter([b'Hello ', b'World', b'!'])
+            >>> t.recv_raw = lambda n: time.sleep(0.1) or next(chunks)
+            >>> t.recvuntil(b'!', timeout=0.15)
+            b''
+            >>> t.recvuntil(b'!')
+            b'Hello World!'
+
         """
         # Convert string into singleton tupple
         if isinstance(delims, (bytes, bytearray, six.text_type)):
@@ -406,6 +415,8 @@ class tube(Timeout, Logger):
                     data.append(top[:i])
                     top = top[i:]
 
+        # The timeout expired while data was still arriving
+        self.unrecv(b''.join(data) + top)
         return b''
 
     def recvlines(self, numlines=2**20, keepends=None, drop=None, timeout=default):
@@ -606,6 +617,15 @@ class tube(Timeout, Logger):
             b'Bar\n'
             >>> t.recvline_pred(lambda line: line == b'Nope!', timeout=0.1)
             b''
+
+            >>> # Lines received before the timeout are still there afterwards
+            >>> t = tube()
+            >>> chunks = iter([b'Foo\n', b'Bar\n', b'Baz\n'])
+            >>> t.recv_raw = lambda n: time.sleep(0.1) or next(chunks)
+            >>> t.recvline_pred(lambda line: line == b'Baz\n', timeout=0.15)
+            b''
+            >>> t.recvlines(3)
+            [b'Foo', b'Bar', b'Baz']
         """
         drop = self._normalize_keepends_drop(keepends, drop, True)
         del keepends
@@ -631,6 +651,8 @@ class tube(Timeout, Logger):
                 else:
                     tmpbuf.add(line)
 
+        # The timeout expired while lines were still arriving
+        self.buffer.unget(tmpbuf)
         return b''
 
     def recvline_contains(self, items, keepends=None, drop=None, timeout=default):
