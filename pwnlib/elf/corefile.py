@@ -549,6 +549,12 @@ class Corefile(ELF):
         ...     assert core.v0 == 0x1002 and core.ra == 0x1000 + 31, name
         ...     assert core.lo == 0x11111111 and core.hi == 0x22222222, name
         ...     assert core.signal == 11, name
+
+        Restore the i386 context afterwards, so the MIPS example cannot
+        leak an architecture into the i386 assembly below or into later
+        doctests (for example the shellcraft module).
+
+        >>> context.clear(arch='i386')
         >>> assembly = '''
         ... LOOP:
         ...   mov dword ptr [esp], 0x41414141
