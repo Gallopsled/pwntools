@@ -84,17 +84,22 @@ def hexstr(s: bytes, force: bool = False) -> str:
     return out.decode()
 
 
-def urlencode(s: str) -> str:
+def urlencode(s: ASCIIStr) -> str:
     """urlencode(s) -> str
 
-    URL-encodes a string.
+    URL-encodes every byte of a string.
 
     Example:
 
         >>> urlencode("test")
         '%74%65%73%74'
+        >>> urlencode(b"\\x00\\xfftest")
+        '%00%ff%74%65%73%74'
+        >>> with context.local(encoding='utf-8'):
+        ...     urlencode("\\u20ac")
+        '%e2%82%ac'
     """
-    return ''.join(['%%%02x' % ord(c) for c in s])
+    return ''.join(['%%%02x' % c for c in packing._need_bytes(s, 2, 0x80)])
 
 def urldecode(s: str, ignore_invalid: bool = False) -> str:
     """urldecode(s, ignore_invalid = False) -> str
