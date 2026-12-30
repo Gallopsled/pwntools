@@ -212,8 +212,10 @@ The table below shows which release corresponds to each branch, and what date th
 ## 4.15.2
 
 - [#2823][2823] fix(safeeval): allow `EXTENDED_ARG` opcode when evaluating large constants
+- [#2849][2849] fix(adb): make `Property` hashable
 
 [2823]: https://github.com/Gallopsled/pwntools/pull/2823
+[2849]: https://github.com/Gallopsled/pwntools/pull/2849
 
 ## 4.15.1 (`stable`)
 
