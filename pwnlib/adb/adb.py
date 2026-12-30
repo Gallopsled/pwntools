@@ -1267,7 +1267,7 @@ class Property(object):
             return str(self) == other
         return super(Property, self).__eq__(other)
 
-    def __hash__(self, other):
+    def __hash__(self):
         # Allow hash indices matching on the property
         return hash(self._name)
 
