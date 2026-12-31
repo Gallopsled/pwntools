@@ -212,8 +212,10 @@ The table below shows which release corresponds to each branch, and what date th
 ## 4.15.2
 
 - [#2823][2823] fix(safeeval): allow `EXTENDED_ARG` opcode when evaluating large constants
+- [#2854][2854] fix(listen): deliver first UDP datagram without wait_for_connection
 
 [2823]: https://github.com/Gallopsled/pwntools/pull/2823
+[2854]: https://github.com/Gallopsled/pwntools/pull/2854
 
 ## 4.15.1 (`stable`)
 
