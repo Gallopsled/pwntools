@@ -1179,7 +1179,7 @@ def dd(dst, src, count: int = 0, skip: int = 0, seek: int = 0, truncate: bool = 
 
     # Special case: both `src` and `dst` are files, so we don't need to hold
     # everything in memory
-    if isinstance(src, io.IOBase) and isinstance(dst, io.IOBase):
+    if isinstance(src, (io.RawIOBase, io.BufferedIOBase)) and isinstance(dst, io.IOBase):
         src.seek(seek)
         dst.seek(skip)
         n = 0
@@ -1215,7 +1215,7 @@ def dd(dst, src, count: int = 0, skip: int = 0, seek: int = 0, truncate: bool = 
         else:
             src = src.encode('utf8')[seek:]
 
-    elif isinstance(src, io.IOBase):
+    elif isinstance(src, (io.RawIOBase, io.BufferedIOBase)):
         src.seek(seek)
         src_ = b''
         if count:
