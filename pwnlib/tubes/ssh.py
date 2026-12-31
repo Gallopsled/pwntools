@@ -483,9 +483,13 @@ class ssh_connecter(sock):
                 while getattr(curr, "get_transport", None):
                     curr = curr.get_transport().sock
 
-                sockname = curr.getsockname()
-                self.lhost = sockname[0]
-                self.lport = sockname[1]
+                if isinstance(curr, paramiko.ProxyCommand):
+                    # The connection is made by the proxy command, so there is no local socket
+                    self.lhost = self.lport = None
+                else:
+                    sockname = curr.getsockname()
+                    self.lhost = sockname[0]
+                    self.lport = sockname[1]
             except Exception as e:
                 self.exception("Could not find base-level Socket object.")
                 raise e
@@ -663,6 +667,18 @@ class ssh(Timeout, Logger):
             >>> s2 = ssh(host='example.pwnme', proxy_sock=r1.sock)
             >>> r2 = s2.remote('localhost', 22) # and so on...
             >>> for x in r2, s2, r1, s1: x.close()
+
+        Proxying through a command:
+
+        .. doctest::
+
+            >>> s = ssh(host='example.pwnme', proxy_command='socat - TCP:127.0.0.1:22')
+            >>> l = listen()
+            >>> r = s.remote('127.0.0.1', l.lport)
+            >>> r.send(b'Hello')
+            >>> l.recvn(5)
+            b'Hello'
+            >>> for x in r, s, l: x.close()
 
         You can authenticate using a password, a private key, or an ssh agent.
         By default the constructor will attempt to parse ``~/.ssh/config`` for configuration. You can disable this with ``ignore_config=True``.
