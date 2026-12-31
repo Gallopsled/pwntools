@@ -104,13 +104,31 @@ class _DictStack:
     def __init__(self, default):
         self._current = _defaultdict(default)
         self.__stack  = []
+        self.__explicit = set()
 
     def push(self):
-        self.__stack.append(self._current.copy())
+        self.__stack.append((self._current.copy(), self.__explicit.copy()))
 
     def pop(self):
+        current, explicit = self.__stack.pop()
         self._current.clear()
-        self._current.update(self.__stack.pop())
+        self._current.update(current)
+        self.__explicit = explicit
+
+    def clear(self):
+        self._current.clear()
+        self.__explicit.clear()
+
+    def mark_explicit(self, key):
+        """Record that ``key`` was assigned directly, and not implied by another key."""
+        self.__explicit.add(key)
+
+    def unmark_explicit(self, key):
+        self.__explicit.discard(key)
+
+    def is_explicit(self, key):
+        """Whether ``key`` was assigned directly, and not implied by another key."""
+        return key in self.__explicit
 
     def copy(self):
         return self._current.copy()
@@ -166,9 +184,11 @@ def _validator(validator):
 
     def fset(self, val):
         self._tls[name] = validator(self, val)
+        self._tls.mark_explicit(name)
 
     def fdel(self):
         self._tls._current.pop(name,None)
+        self._tls.unmark_explicit(name)
 
     return property(fget, fset, fdel, doc)
 
@@ -698,7 +718,7 @@ class ContextType:
             >>> context.arch == 'i386'
             True
         """
-        self._tls._current.clear()
+        self._tls.clear()
 
         if a or kw:
             self.update(*a, **kw)
@@ -781,6 +801,25 @@ class ContextType:
             >>> context.arch = 'powerpc64'
             >>> vars(context) == {'arch': 'powerpc64', 'bits': 64, 'endian': 'big'}
             True
+
+            Defaults implied by a previous architecture are updated again when
+            the architecture changes, unless they were set explicitly
+
+            >>> context.clear()
+            >>> context.arch = 'amd64'
+            >>> context.arch, context.bits
+            ('amd64', 64)
+            >>> context.arch = 'i386'
+            >>> context.arch, context.bits
+            ('i386', 32)
+
+            >>> context.clear()
+            >>> context.arch = 'powerpc64'
+            >>> context.endian
+            'big'
+            >>> context.arch = 'amd64'
+            >>> context.endian
+            'little'
         """
         # Lowercase
         arch = arch.lower()
@@ -811,8 +850,9 @@ class ContextType:
             raise AttributeError('AttributeError: arch (%r) must be one of %r' % (arch, sorted(self.architectures)))
 
         for k,v in defaults.items():
-            if k not in self._tls:
-                self._tls[k] = v
+            if self._tls.is_explicit(k):
+                continue
+            self._tls[k] = v
 
         return arch
 
@@ -1185,6 +1225,17 @@ class ContextType:
             >>> context.os = 'windows'
             >>> vars(context) == {'os': 'windows', 'newline': b'\r\n'}
             True
+
+            A default implied by a previous os is updated again when the os
+            changes, unless it was set explicitly
+
+            >>> context.clear()
+            >>> context.os = 'windows'
+            >>> context.newline
+            b'\r\n'
+            >>> context.os = 'linux'
+            >>> context.newline
+            b'\n'
         """
         os = os.lower()
 
@@ -1194,8 +1245,9 @@ class ContextType:
             raise AttributeError("os must be one of %r" % sorted(self.oses))
 
         for k,v in defaults.items():
-            if k not in self._tls:
-                self._tls[k] = v
+            if self._tls.is_explicit(k):
+                continue
+            self._tls[k] = v
 
         return os
 
