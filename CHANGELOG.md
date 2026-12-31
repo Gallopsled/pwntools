@@ -76,6 +76,7 @@ The table below shows which release corresponds to each branch, and what date th
 
 ## 5.0.0 (`dev`)
 
+- [#2852][2852] fix(packing): check for binary files in `dd()` to fix the lint workflow
 - [#2827][2827] fix(rop): account for NUL terminator when sizing `AppendedArgument` strings
 - [#2798][2798] fix(flag, adb): NameError in `submit_flag` with a flag file and in `Kernel.enable_uart`
 - [#2780][2780] fix(encoders): handle unavailable xor encodings and fallback
@@ -204,6 +205,7 @@ The table below shows which release corresponds to each branch, and what date th
 [2734]: https://github.com/Gallopsled/pwntools/pull/2734
 [2735]: https://github.com/Gallopsled/pwntools/pull/2735
 [2753]: https://github.com/Gallopsled/pwntools/pull/2753
+[2852]: https://github.com/Gallopsled/pwntools/pull/2852
 [2726]: https://github.com/Gallopsled/pwntools/pull/2726
 [2768]: https://github.com/Gallopsled/pwntools/pull/2768
 [2769]: https://github.com/Gallopsled/pwntools/pull/2769
