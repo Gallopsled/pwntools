@@ -468,6 +468,15 @@ class ELF(ELFFile):
         )
 
     def get_machine_arch(self):
+        r"""
+        >>> names = ('arch-s390x', 'arch-m68k', 'arch-alpha')
+        >>> elfs = [ELF(pwnlib.data.elf.get(name), checksec=False) for name in names]
+        >>> [elf.arch for elf in elfs]
+        ['s390', 'm68k', 'alpha']
+        >>> for elf in elfs:
+        ...     with context.local(arch=elf.arch, bits=elf.bits, endian=elf.endian):
+        ...         assert (context.arch, context.bits, context.endian) == (elf.arch, elf.bits, elf.endian)
+        """
         return {
             ('EM_X86_64', 64): 'amd64',
             ('EM_X86_64', 32): 'amd64', # x32 ABI
@@ -479,6 +488,11 @@ class ELF(ELFFile):
             ('EM_MIPS', 64): 'mips64',
             ('EM_PPC', 32): 'powerpc',
             ('EM_PPC64', 64): 'powerpc64',
+            ('EM_S390', 32): 's390',
+            ('EM_S390', 64): 's390',
+            ('EM_68K', 32): 'm68k',
+            ('EM_ALPHA', 64): 'alpha',
+            (0x9026, 64): 'alpha',
             ('EM_SPARC32PLUS', 32): 'sparc',
             ('EM_SPARCV9', 64): 'sparc64',
             ('EM_IA_64', 64): 'ia64',
