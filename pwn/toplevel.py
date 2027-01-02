@@ -67,6 +67,7 @@ from pwnlib.tubes.serialtube import serialtube as serialtube
 from pwnlib.tubes.server import server as server
 from pwnlib.tubes.ssh import ssh as ssh
 from pwnlib.tubes.tube import tube as tube
+from pwnlib.tubes.websockettube import websockettube as websockettube
 from pwnlib.ui import *
 from pwnlib.util import crc as crc
 from pwnlib.util import iters as iters

@@ -42,6 +42,7 @@ dependencies = [
     "requests>=2.0",
     "pygments>=2.0",
     "pysocks",
+    "websocket-client>=1.0.0",
     "packaging",
     "psutil>=3.3.0",
     "intervaltree>=3.0",
@@ -120,5 +121,6 @@ module = [
     "ropgadget.*",
     "rpyc.*",
     "sortedcontainers.*",
+    "websocket.*",
 ]
 ignore_missing_imports = true
